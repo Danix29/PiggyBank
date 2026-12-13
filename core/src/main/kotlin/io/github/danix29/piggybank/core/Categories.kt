@@ -18,6 +18,7 @@ enum class Category(val label: String, val icon: String, val internal: Boolean =
     GIFTS("Regalos", "🎁"),
     HOBBIES("Aficiones", "🃏"),
     SALARY("Nómina", "💼"),
+    SALES("Ventas", "🏷️"),
     BIZUM("Bizum", "🔄"),
     TRANSFER("Transferencias (otros)", "💸"),
     SAVINGS("Ahorro (traspaso interno)", "🏦", internal = true),
@@ -48,7 +49,7 @@ class Categorizer(private val rules: Map<String, Category>) {
         val found = patterns.entries.firstOrNull { (_, pattern) -> pattern.containsMatchIn(text) }?.key
         return when {
             kind == Kind.BIZUM -> found?.takeUnless { it.internal } ?: Category.BIZUM
-            found?.internal == true || found == Category.SALARY -> found
+            found?.internal == true || found == Category.SALARY || found == Category.SALES -> found
             kind == Kind.TRANSFER -> Category.TRANSFER
             else -> found ?: Category.OTHER
         }
@@ -70,6 +71,7 @@ class Categorizer(private val rules: Map<String, Category>) {
             Category.SAVINGS to "move to save|off to save|health[_ ]saving",
             Category.INVESTMENT to "aportacion(?: periodica)?|plan de pensiones|fondo de inversion",
             Category.SALARY to "nomina|salario|sueldo",
+            Category.SALES to "ventas?|stripe|payhip",
             Category.GIFTS to "regalos?|cumple|cumpleanos|floristeria|flor|flores|navidad|reyes",
             Category.TRAVEL to "hotel|hoteles|hostal|booking|airbnb|trip|vuelos?|avion|viajes?|ryanair|iberia|vueling|easyjet|edreams|rumbo|hostelworld|maletas?",
             Category.GROCERIES to "mercadona|carrefour|lidl|aldi|dia|alcampo|ahorramas|eroski|consum|hipercor|supermercados?|super",
