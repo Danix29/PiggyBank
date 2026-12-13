@@ -28,6 +28,27 @@ class CategoriesTest {
         assertEquals(Category.ONLINE, learned.categorize("Mercadona 99", Kind.CARD))
     }
 
+    private fun learned(vararg rules: Pair<String, Category>) =
+        Categorizer(rules.associate { (shop, category) -> merchantKey(shop) to category })
+
+    @Test fun `shorter or longer name of a learned shop is recognized`() {
+        val pension = learned("FONDO EJEMPLO S.A. CIF A-12345678" to Category.INVESTMENT)
+        assertEquals(Category.INVESTMENT, pension.categorize("Fondo Ejemplo, S.A.", Kind.OTHER))
+        assertEquals(Category.INVESTMENT, pension.categorize("FONDO EJEMPLO CIF MADRID", Kind.TRANSFER))
+    }
+
+    @Test fun `similar beginnings are not enough`() {
+        val rules = learned("FONDO EJEMPLO" to Category.INVESTMENT, "BAR" to Category.FOOD)
+        assertEquals(Category.OTHER, rules.categorize("FONDO NORTE", Kind.CARD))
+        assertEquals(Category.OTHER, rules.categorize("FONDOEJEMPLAR", Kind.CARD))
+        assertEquals(Category.OTHER, learned("SOL" to Category.GAMING).categorize("SOL Y MAR", Kind.CARD))
+    }
+
+    @Test fun `contradictory learned names decide nothing`() {
+        val rules = learned("TIENDA NORTE UNO" to Category.ONLINE, "TIENDA NORTE DOS" to Category.GAMING)
+        assertEquals(Category.OTHER, rules.categorize("TIENDA NORTE", Kind.CARD))
+    }
+
     @Test fun `bizum and transfers use their kind`() {
         assertEquals(Category.BIZUM, plain.categorize("Bizum de A - mercadona", Kind.BIZUM))
         assertEquals(Category.TRANSFER, plain.categorize("EMPRESA", Kind.TRANSFER))

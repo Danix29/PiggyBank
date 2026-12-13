@@ -23,7 +23,7 @@ class Categorizer(private val rules: Map<String, Category>) {
     /** Order: Bizum, learned rule, internal movement, transfer, keyword, other. */
     fun categorize(concept: String, kind: Kind): Category {
         if (kind == Kind.BIZUM) return Category.BIZUM
-        rules[merchantKey(concept)]?.let { return it }
+        learned(merchantKey(concept))?.let { return it }
         val text = concept.folded()
         val found = patterns.entries.firstOrNull { (_, pattern) -> pattern.containsMatchIn(text) }?.key
         return when {
@@ -33,7 +33,17 @@ class Categorizer(private val rules: Map<String, Category>) {
         }
     }
 
+    /**
+     * Statements and notices cut the same shop at different points, so one name may be the beginning of the other.
+     * Whole words only, and only when every matching rule agrees.
+     */
+    private fun learned(key: String): Category? = rules[key] ?: rules.entries
+        .filter { (known, _) -> minOf(known.length, key.length) >= MIN_NAME && ("$known ".startsWith("$key ") || "$key ".startsWith("$known ")) }
+        .map { it.value }.distinct().singleOrNull()
+
     private companion object {
+        const val MIN_NAME = 4
+
         /** Internal categories go first so they win over the rest. */
         val patterns: Map<Category, Regex> = linkedMapOf(
             Category.SAVINGS to "move to save|off to save|health[_ ]saving",
