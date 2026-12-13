@@ -32,10 +32,10 @@ sealed interface UpdateState {
     data class Failed(val message: String) : UpdateState
 }
 
-private const val CHECK_PAUSE = 60_000L
+private const val CHECK_PAUSE = 6 * 3_600_000L
 
-/** The short pause covers the fingerprint prompt and quick jumps between apps. */
-fun isCheckDue(last: Long?, now: Long): Boolean = last == null || now - last >= CHECK_PAUSE
+/** [last] is wall time, because it has to survive a restart. A clock moved back does not block the check. */
+fun isCheckDue(last: Long, now: Long): Boolean = now < last || now - last >= CHECK_PAUSE
 
 private const val OPENING = 20_000L
 
@@ -48,11 +48,10 @@ fun shouldInstallOnOpen(readyCode: Int, attemptedCode: Int, sinceOpened: Long): 
 
 class Updater(private val context: Context, private val scope: CoroutineScope) {
     private val mutex = Mutex()
-    private var lastCheck: Long? = null
     private val mutable = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = mutable.asStateFlow()
     private val store = context.getSharedPreferences("update", Context.MODE_PRIVATE)
-    private val apk get() = File(context.cacheDir, "update.apk")
+    private val apk get() = File(context.cacheDir, APK)
 
     /** [installNow] is the manual button. */
     fun check(installNow: Boolean) {
@@ -75,13 +74,15 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
         }
     }
 
-    /** Every time the app is opened, except when it has just been looked up. */
+    /**
+     * When the app is opened, unless there was nothing new a few hours ago.
+     * A failed search or a version still to be installed never starts the pause.
+     */
     fun checkOnOpen() {
-        val now = SystemClock.elapsedRealtime()
-        if (!isCheckDue(lastCheck, now)) return
-        lastCheck = now
-        check(installNow = false)
+        if (isCheckDue(store.getLong(LAST_CHECK, 0), System.currentTimeMillis())) check(installNow = false)
     }
+
+    private fun startPause() = store.edit { putLong(LAST_CHECK, System.currentTimeMillis()) }
 
     fun installOnOpen(openedAt: Long) {
         val ready = mutable.value as? UpdateState.Ready ?: return
@@ -98,6 +99,7 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
         val release = info?.let { parseRelease(it, BuildConfig.VERSION_CODE) }
         if (release == null) {
             mutable.value = UpdateState.UpToDate
+            startPause()
             return
         }
         mutable.value = UpdateState.Downloading(release.versionName)
@@ -108,6 +110,8 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
             fail("La descarga no ha superado la comprobación de seguridad.")
             return
         }
+        // Already refused once: without the pause it would be downloaded again on every opening.
+        if (release.versionCode == store.getInt(ATTEMPTED, 0)) startPause()
         mutable.value = UpdateState.Ready(release.versionName, release.versionCode)
     }
 
@@ -162,7 +166,14 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
         }
     }
 
-    private companion object {
-        const val ATTEMPTED = "attempted"
+    companion object {
+        private const val APK = "update.apk"
+
+        fun deleteDownloads(context: Context) {
+            context.cacheDir.listFiles { file -> file.name.startsWith(APK) }?.forEach { it.delete() }
+        }
+
+        private const val ATTEMPTED = "attempted"
+        private const val LAST_CHECK = "lastCheck"
     }
 }

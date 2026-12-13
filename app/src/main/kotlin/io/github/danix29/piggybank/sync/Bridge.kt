@@ -72,6 +72,24 @@ private data class Push(val secret: String, val action: String, val changes: Lis
 @Serializable
 private data class Reply(val ok: Boolean, val error: String? = null)
 
+/** The same request would fail again: wrong secret, deleted script or data it does not accept. */
+class PermanentBridgeException(message: String) : IOException(message)
+
+private val replyJson = Json { ignoreUnknownKeys = true }
+private val permanentErrors = setOf("denied", "bad request", "bad change", "bad changes", "unknown action", "post only")
+
+fun checkStatus(code: Int) {
+    if (code == HttpURLConnection.HTTP_OK) return
+    val temporary = code == 408 || code == 429 || code !in 400..499
+    throw if (temporary) IOException("status $code") else PermanentBridgeException("status $code")
+}
+
+fun checkReply(text: String) {
+    val reply = runCatching { replyJson.decodeFromString<Reply>(text) }.getOrNull() ?: throw IOException("unexpected reply")
+    if (reply.ok) return
+    throw if (reply.error in permanentErrors) PermanentBridgeException("refused") else IOException("refused")
+}
+
 class BridgeClient(private val address: BridgeAddress) {
     private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
@@ -86,10 +104,8 @@ class BridgeClient(private val address: BridgeAddress) {
             connection.readTimeout = 60_000
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             connection.outputStream.use { it.write(json.encodeToString(Push(address.secret, "push", changes)).encodeToByteArray()) }
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) throw IOException("status ${connection.responseCode}")
-            val text = connection.inputStream.use { it.readBytes().decodeToString() }
-            val reply = runCatching { json.decodeFromString<Reply>(text) }.getOrNull() ?: throw IOException("unexpected reply")
-            if (!reply.ok) throw IOException("refused: ${reply.error}")
+            checkStatus(connection.responseCode)
+            checkReply(connection.inputStream.use { it.readBytes().decodeToString() })
         } finally {
             connection.disconnect()
         }

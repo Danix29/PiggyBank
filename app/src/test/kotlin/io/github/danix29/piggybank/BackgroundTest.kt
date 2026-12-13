@@ -1,0 +1,125 @@
+package io.github.danix29.piggybank
+
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import io.github.danix29.piggybank.core.Category
+import io.github.danix29.piggybank.core.Kind
+import io.github.danix29.piggybank.core.Reason
+import io.github.danix29.piggybank.core.summarize
+import io.github.danix29.piggybank.data.Ledger
+import io.github.danix29.piggybank.data.MovementEntity
+import io.github.danix29.piggybank.data.PiggyDatabase
+import io.github.danix29.piggybank.data.SentAlertEntity
+import io.github.danix29.piggybank.data.balances
+import io.github.danix29.piggybank.data.currentBalances
+import io.github.danix29.piggybank.data.monthSpending
+import io.github.danix29.piggybank.sync.PermanentBridgeException
+import io.github.danix29.piggybank.sync.SyncOutcome
+import io.github.danix29.piggybank.sync.checkReply
+import io.github.danix29.piggybank.sync.checkStatus
+import io.github.danix29.piggybank.sync.outcomeOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.IOException
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = android.app.Application::class)
+class BackgroundTest {
+    private val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+    private val zone = ZoneId.of("Europe/Madrid")
+    private val month = YearMonth.of(2026, 10)
+
+    private fun memory() = Room.inMemoryDatabaseBuilder(context, PiggyDatabase::class.java).addCallback(PiggyDatabase.DefaultAccounts).build()
+
+    private fun random(i: Int, random: Random): MovementEntity {
+        // Days around both ends of a month with a clock change, where a wrong limit would show up.
+        val at = LocalDate.of(2026, 9, 29).plusDays(random.nextLong(36)).atTime(random.nextInt(24), random.nextInt(60)).atZone(zone)
+        return MovementEntity(
+            uid = "$i", amountMinor = random.nextLong(-9_000, 9_000), currency = if (random.nextInt(8) == 0) "JPY" else "EUR", concept = "x",
+            kind = Kind.entries.random(random), at = at.toInstant().toEpochMilli(), accountId = listOf("b100", "santander", null).random(random),
+            category = Category.entries.random(random), reviewOf = if (random.nextInt(8) == 0) 1 else null,
+            reviewReason = Reason.LATE, needsCheck = random.nextInt(8) == 0, transferId = if (random.nextInt(8) == 0) 1 else null,
+            imported = random.nextInt(3) == 0,
+        )
+    }
+
+    @Test fun `database totals are the same as the ones of the screen`() = runBlocking {
+        val db = memory()
+        val dao = db.dao()
+        val random = Random(7)
+        val opening = month.atDay(10).atStartOfDay(zone).toInstant().toEpochMilli()
+        dao.accounts().filter { it.id != "revolut" }.forEach { dao.putAccount(it.copy(openingMinor = 1_000, openingAt = opening)) }
+        repeat(600) { dao.addMovement(random(it, random)) }
+
+        val all = dao.movements()
+        assertEquals(balances(dao.accounts(), all), dao.currentBalances())
+        val expected = summarize(all.map { it.line(zone) }, month).byCategory
+        assertTrue(expected.size > 8)
+        assertEquals(expected, dao.monthSpending(month, zone))
+        db.close()
+    }
+
+    @Test fun `database closed by inactivity reopens and keeps notifying`() = runBlocking {
+        context.deleteDatabase("auto.db")
+        val db = PiggyDatabase.build(context, "auto.db", 50, TimeUnit.MILLISECONDS)
+        val ledger = Ledger(db, zone)
+        ledger.addManual(-100, "Uno", Category.OTHER, "b100", 1)
+        delay(400)
+        assertEquals(1, db.dao().movements().size)
+        val seen = async(Dispatchers.IO) { withTimeout(5_000) { db.dao().observeMovements().first { it.size == 2 } } }
+        delay(400)
+        ledger.addManual(-200, "Dos", Category.OTHER, "b100", 2)
+        assertEquals(2, seen.await().size)
+        db.close()
+    }
+
+    @Test fun `old alerts are purged and recent ones stay`() = runBlocking {
+        val db = memory()
+        val day = 86_400_000L
+        val ledger = Ledger(db, zone, now = { 200 * day })
+        db.dao().addSentAlert(SentAlertEntity("old", 109 * day))
+        db.dao().addSentAlert(SentAlertEntity("recent", 111 * day))
+        ledger.purge()
+        assertTrue("purged, so it can be added again", db.dao().addSentAlert(SentAlertEntity("old", 1)) != -1L)
+        assertEquals(-1L, db.dao().addSentAlert(SentAlertEntity("recent", 1)))
+        db.close()
+    }
+
+    @Test fun `errors that will not fix themselves are not retried`() {
+        listOf("denied", "bad change", "bad changes", "bad request", "unknown action").forEach { reason ->
+            assertThrows(reason, PermanentBridgeException::class.java) { checkReply("""{"ok":false,"error":"$reason"}""") }
+        }
+        listOf(400, 401, 403, 404).forEach { code -> assertThrows("$code", PermanentBridgeException::class.java) { checkStatus(code) } }
+        assertEquals(SyncOutcome.GIVE_UP, outcomeOf(PermanentBridgeException("denied"), attempt = 0))
+        assertEquals("a broken address is a bug, not a bad network", SyncOutcome.GIVE_UP, outcomeOf(IllegalArgumentException(), attempt = 0))
+    }
+
+    @Test fun `temporary errors are retried a few times`() {
+        listOf("""{"ok":false,"error":"busy"}""", """{"ok":false,"error":"internal error"}""", "<html>error</html>").forEach { text ->
+            val error = assertThrows(IOException::class.java) { checkReply(text) }
+            assertTrue(text, error !is PermanentBridgeException)
+        }
+        listOf(408, 429, 500, 503).forEach { code ->
+            assertTrue("$code", assertThrows(IOException::class.java) { checkStatus(code) } !is PermanentBridgeException)
+        }
+        assertEquals(listOf(SyncOutcome.RETRY, SyncOutcome.RETRY, SyncOutcome.GIVE_UP), listOf(0, 4, 5).map { outcomeOf(IOException(), it) })
+        checkReply("""{"ok":true}""")
+        checkStatus(200)
+    }
+}

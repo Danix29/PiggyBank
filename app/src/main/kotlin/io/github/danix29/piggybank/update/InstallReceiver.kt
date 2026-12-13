@@ -13,8 +13,10 @@ class InstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             RESULT -> onResult(context, intent)
-            Intent.ACTION_MY_PACKAGE_REPLACED ->
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 NotificationListenerService.requestRebind(NoticeListener.component(context))
+                Updater.deleteDownloads(context)
+            }
         }
     }
 

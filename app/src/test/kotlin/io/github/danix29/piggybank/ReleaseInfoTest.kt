@@ -37,10 +37,12 @@ class ReleaseInfoTest {
         assertNull(parseRelease("{}", 1))
     }
 
-    @Test fun `reopening looks for updates again after a minute`() {
-        assertTrue(isCheckDue(last = null, now = 5))
-        assertFalse(isCheckDue(last = 1_000, now = 60_999))
-        assertTrue(isCheckDue(last = 1_000, now = 61_000))
+    @Test fun `looks for updates again after six hours`() {
+        val hour = 3_600_000L
+        assertTrue(isCheckDue(last = 0, now = 100 * hour))
+        assertFalse(isCheckDue(last = 100 * hour, now = 106 * hour - 1))
+        assertTrue(isCheckDue(last = 100 * hour, now = 106 * hour))
+        assertTrue("the clock was moved back", isCheckDue(last = 100 * hour, now = 99 * hour))
     }
 
     @Test fun `installs while opening, once per version`() {

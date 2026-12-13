@@ -5,15 +5,18 @@ import io.github.danix29.piggybank.alerts.planAlerts
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Frequency
 import io.github.danix29.piggybank.core.Kind
+import io.github.danix29.piggybank.core.summarize
 import io.github.danix29.piggybank.data.AccountEntity
 import io.github.danix29.piggybank.data.BudgetEntity
 import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.data.RecurringEntity
+import io.github.danix29.piggybank.data.balances
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Duration
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -31,7 +34,9 @@ class AlertPlannerTest {
     private fun plan(
         accounts: List<AccountEntity> = emptyList(), movements: List<MovementEntity> = emptyList(),
         budgets: List<BudgetEntity> = emptyList(), recurring: List<RecurringEntity> = emptyList(), on: LocalDate = today,
-    ) = planAlerts(accounts, movements, budgets, recurring, on, 3, zone)
+    ) = planAlerts(
+        accounts, balances(accounts, movements), summarize(movements.map { it.line(zone) }, YearMonth.from(on)).byCategory, budgets, recurring, on, 3,
+    )
 
     @Test fun `shortfall tells the amount and the account`() {
         val alert = plan(listOf(account), recurring = listOf(gym)).single()

@@ -6,6 +6,8 @@ import android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDEN
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -19,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.danix29.piggybank.alerts.DailyCheckWorker
 import io.github.danix29.piggybank.ui.LockScreen
 import io.github.danix29.piggybank.ui.PiggyTheme
 import io.github.danix29.piggybank.ui.Root
@@ -27,6 +30,7 @@ import io.github.danix29.piggybank.ui.UpdatingScreen
 import io.github.danix29.piggybank.ui.isDark
 import io.github.danix29.piggybank.ui.observeUi
 import io.github.danix29.piggybank.update.UpdateState
+import kotlinx.coroutines.launch
 
 private const val LOCK_AFTER = 60_000L
 private const val AUTHENTICATORS = BIOMETRIC_STRONG or DEVICE_CREDENTIAL
@@ -36,9 +40,13 @@ class MainActivity : ComponentActivity() {
     private var leftAt = 0L
     private var openedAt by mutableLongStateOf(0L)
     private var prompting = false
+    private var prompt: CancellationSignal? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val release = Runnable { finish() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        piggy.scope.launch { DailyCheckWorker.schedule(applicationContext) }
         setContent {
             val preferences by piggy.settings.preferences.collectAsStateWithLifecycle()
             val dark = preferences.theme.isDark()
@@ -73,6 +81,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        handler.removeCallbacks(release)
         openedAt = SystemClock.elapsedRealtime()
         // Here and not in onCreate: an app kept in memory is reopened without being created again.
         piggy.updater.checkOnOpen()
@@ -84,6 +93,16 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         if (isChangingConfigurations) return
         leftAt = SystemClock.elapsedRealtime()
+        prompt?.cancel()
+        prompt = null
+        prompting = false
+        // It would come back locked and empty anyway, and a kept screen is most of the memory of a process that never ends.
+        if (piggy.settings.preferences.value.lock) handler.postDelayed(release, LOCK_AFTER)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(release)
+        super.onDestroy()
     }
 
     private fun unlock() {
@@ -95,9 +114,10 @@ class MainActivity : ComponentActivity() {
             return
         }
         prompting = true
+        val signal = CancellationSignal().also { prompt = it }
         BiometricPrompt.Builder(this).setTitle("Abrir PiggyBank").setAllowedAuthenticators(AUTHENTICATORS).build()
             .authenticate(
-                CancellationSignal(), mainExecutor,
+                signal, mainExecutor,
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                         prompting = false
@@ -105,7 +125,8 @@ class MainActivity : ComponentActivity() {
                     }
 
                     override fun onAuthenticationError(code: Int, message: CharSequence) {
-                        prompting = false
+                        // The answer of a cancelled prompt may arrive when the next one is already open.
+                        if (prompt === signal) prompting = false
                     }
                 },
             )
