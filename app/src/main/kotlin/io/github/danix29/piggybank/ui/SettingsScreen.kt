@@ -271,9 +271,14 @@ fun ImportCard() {
     if (ready == null && message == null) return
     Section("Datos del PC") {
         Panel(highlight = ready != null) {
-            Text(message ?: "Importar ${ready!!.movements.size} movimientos", fontWeight = FontWeight.Medium)
+            Text(message ?: "Datos listos para importar", fontWeight = FontWeight.Medium)
             if (ready == null) return@Panel
-            Muted(if (ready.bridge == null) "Incluye tu historial, categorías y saldos." else "Incluye tu historial, categorías, saldos y la conexión con tu hoja.")
+            listOfNotNull(
+                ready.movements.size.takeIf { it > 0 }?.let { "$it movimientos" },
+                ready.accounts.size.takeIf { it > 0 }?.let { "$it cuentas" },
+                ready.recurring.size.takeIf { it > 0 }?.let { "$it pagos recurrentes" },
+                "Conexión con tu hoja de Google".takeIf { ready.bridge != null },
+            ).forEach { Muted("· $it") }
             Button(enabled = !working, onClick = {
                 working = true
                 app.scope.launch {
@@ -284,7 +289,7 @@ fun ImportCard() {
                         SyncWorker.request(app, now = true)
                         file = null
                     }
-                    message = if (added == null) "No se ha podido importar. No se ha cambiado nada." else "Importado: $added movimientos nuevos."
+                    message = if (added == null) "No se ha podido importar. No se ha cambiado nada." else "Importado correctamente."
                     working = false
                 }
             }) { Text(if (working) "Importando…" else "Importar") }

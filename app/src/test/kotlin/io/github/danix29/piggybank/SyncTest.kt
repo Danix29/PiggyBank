@@ -136,6 +136,19 @@ class SyncTest {
         assertEquals(Category.ONLINE, dao.rules().single().category)
     }
 
+    private fun recurring(name: String, due: String = "2027-01-31", minor: Long = 5000) =
+        ImportFile.parse("""{"version":1,"recurring":[{"name":"$name","amountMinor":$minor,"accountId":"b100","category":"Otros","frequency":"MONTHLY","nextDue":"$due"}]}""")
+
+    @Test fun `recurring payments are added once and never replace the existing one`() = runBlocking {
+        importer.run(recurring("Gimnasio Sol")!!)
+        importer.run(recurring("GIMNASIO SOL S.L. 0012", minor = 9999)!!)
+        val only = dao.recurring().single()
+        assertEquals(5000, only.amountMinor)
+        assertEquals(31, only.anchorDay)
+        assertEquals(null, recurring("Gimnasio", minor = 0))
+        assertEquals(null, recurring("Gimnasio", due = "31/01/2027"))
+    }
+
     @Test fun `unknown data is refused as a whole`() {
         assertEquals(null, ImportFile.parse("{}"))
         assertEquals(null, ImportFile.parse("""{"version":2,"movements":[]}"""))

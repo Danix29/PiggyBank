@@ -19,6 +19,8 @@ data class Alias private constructor(val first: String, val second: String) {
     }
 }
 
+fun isSameShop(a: String, b: String): Boolean = likeness(a, b) == Likeness.SAME
+
 internal enum class Likeness { SAME, UNKNOWN, DIFFERENT }
 
 internal fun likeness(a: String, b: String, aliases: Set<Alias> = emptySet()): Likeness {
