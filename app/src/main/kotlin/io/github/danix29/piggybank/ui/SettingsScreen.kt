@@ -146,6 +146,7 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act) {
             AccountGroups(groupAccounts(state.accounts, state.balances), state.balances, missing = "Poner saldo") { account = it }
             SecondaryButton("Añadir cuenta") { adding = true }
         }
+        StatementSection(state)
         Section("Alertas de saldo") {
             val days = preferences.alertDays
             Text("Avisar $days ${if (days == 1) "día" else "días"} antes del cobro")
@@ -203,7 +204,7 @@ private fun ThemeSlider(mode: ThemeMode, onChange: (ThemeMode) -> Unit) {
 }
 
 @Composable
-private fun Toggle(title: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+fun Toggle(title: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).heightIn(min = 52.dp),
         verticalAlignment = Alignment.CenterVertically,

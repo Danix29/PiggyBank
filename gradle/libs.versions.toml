@@ -10,6 +10,7 @@ room = "2.8.5"
 work = "2.12.0"
 coroutines = "1.11.0"
 serialization = "1.13.0"
+pdfbox = "2.0.27.0"
 robolectric = "4.18.1"
 testCore = "1.7.0"
 
@@ -28,6 +29,7 @@ work-runtime = { module = "androidx.work:work-runtime", version.ref = "work" }
 coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+pdfbox-android = { module = "com.tom-roush:pdfbox-android", version.ref = "pdfbox" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 test-core = { module = "androidx.test:core", version.ref = "testCore" }
 

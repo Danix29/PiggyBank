@@ -1,0 +1,137 @@
+package io.github.danix29.piggybank
+
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import io.github.danix29.piggybank.core.Category
+import io.github.danix29.piggybank.core.Kind
+import io.github.danix29.piggybank.core.Source
+import io.github.danix29.piggybank.core.Statement
+import io.github.danix29.piggybank.core.StatementRow
+import io.github.danix29.piggybank.data.Ledger
+import io.github.danix29.piggybank.data.PiggyDatabase
+import io.github.danix29.piggybank.data.RawNotice
+import io.github.danix29.piggybank.data.StatementResult
+import io.github.danix29.piggybank.data.currentBalances
+import io.github.danix29.piggybank.statement.StatementReader
+import io.github.danix29.piggybank.statement.UnreadableStatement
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
+import java.time.LocalDate
+import java.time.ZoneId
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = android.app.Application::class)
+class StatementImportTest {
+    private val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+    private val zone = ZoneId.of("Europe/Madrid")
+    private val day = LocalDate.of(2026, 12, 13)
+    private lateinit var db: PiggyDatabase
+    private lateinit var ledger: Ledger
+    private val dao get() = db.dao()
+
+    @Before fun open() {
+        db = Room.inMemoryDatabaseBuilder(context, PiggyDatabase::class.java).addCallback(PiggyDatabase.DefaultAccounts).build()
+        ledger = Ledger(db, zone, now = { day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() })
+    }
+
+    @After fun close() = db.close()
+
+    private fun row(minor: Long, date: LocalDate = day, balance: Long? = null, concept: String = "TIENDA") = StatementRow(date, concept, Kind.CARD, minor, balance)
+    private fun statement(vararg rows: StatementRow) = Statement(rows.toList(), consistent = true)
+    private fun at(date: LocalDate, hour: Int) = date.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+    private suspend fun capture(euros: String, time: Long) =
+        ledger.ingest(RawNotice(Source.SANTANDER, "k$time", "", "Compra de $euros € en TIENDA", time))
+
+    private fun pdf(vararg lines: String): ByteArray {
+        PDFBoxResourceLoader.init(context)
+        return PDDocument().use { document ->
+            val page = PDPage()
+            document.addPage(page)
+            PDPageContentStream(document, page).use { out ->
+                lines.forEachIndexed { i, line ->
+                    out.beginText()
+                    out.setFont(PDType1Font.HELVETICA, 9f)
+                    out.newLineAtOffset(40f, 700f - i * 14)
+                    out.showText(line)
+                    out.endText()
+                }
+            }
+            ByteArrayOutputStream().also { document.save(it) }.toByteArray()
+        }
+    }
+
+    @Test fun `pdf file is read on the phone`() {
+        val s = StatementReader.read(context, pdf("Movimientos", "13 dic 2026 Pago Movil En Bar Sol, Madrid, Tarj. :*123456 -4,50 EUR 95,50 EUR", "12 dic 2026 Bizum De Ana Concepto Cena 10,00 EUR 100,00 EUR"))
+        assertEquals(listOf("Bizum de Ana - Cena" to 1_000L, "Bar Sol" to -450L), s.rows.map { it.concept to it.amountMinor })
+        assertTrue(s.consistent)
+    }
+
+    @Test fun `old windows encoding keeps its accents`() {
+        val csv = "Fecha;Concepto;Importe;Saldo\n13/12/2026;Panadería Ñoño;-1,00;9,00\n"
+        listOf(Charsets.UTF_8, charset("windows-1252")).forEach { assertEquals("Panadería Ñoño", StatementReader.read(context, csv.toByteArray(it)).rows.single().concept) }
+    }
+
+    @Test fun `other files explain what to do`() {
+        listOf(byteArrayOf(0x50, 0x4B, 3, 4), "%PDF-1.4 broken".toByteArray(), "hola".toByteArray(), ByteArray(0)).forEach { bytes ->
+            assertTrue(assertThrows(UnreadableStatement::class.java) { StatementReader.read(context, bytes) }.message!!.length > 10)
+        }
+    }
+
+    @Test fun `importing twice or overlapping periods adds nothing twice`() = runBlocking {
+        val first = statement(row(-100), row(-100), row(-250, day.minusDays(1)))
+        assertEquals(StatementResult(added = 3, known = 0), ledger.importStatement("santander", first, updateBalance = false))
+        assertEquals(StatementResult(added = 0, known = 3), ledger.importStatement("santander", first, updateBalance = false))
+        assertEquals(StatementResult(added = 1, known = 2), ledger.importStatement("santander", statement(row(-100), row(-100), row(-100)), updateBalance = false))
+        assertEquals("another account is another story", 1, ledger.importStatement("b100", statement(row(-100)), updateBalance = false).added)
+    }
+
+    @Test fun `payments already captured are recognized within three days`() = runBlocking {
+        capture("1,00", at(day.minusDays(3), 10))
+        capture("2,00", at(day.minusDays(4), 10))
+        val result = ledger.importStatement("santander", statement(row(-100), row(-200)), updateBalance = false)
+        assertEquals(StatementResult(added = 1, known = 1), result)
+    }
+
+    @Test fun `same amount on close days keeps each payment in its place`() = runBlocking {
+        capture("1,00", at(day, 10))
+        val result = ledger.importStatement("santander", statement(row(-100, day.minusDays(1)), row(-100, day)), updateBalance = false)
+        assertEquals(StatementResult(added = 1, known = 1), result)
+        assertEquals(listOf(day.minusDays(1), day), dao.movements().map { it.date(zone) }.sorted())
+    }
+
+    @Test fun `balance is the one of the statement plus what came later`() = runBlocking {
+        capture("1,00", at(day, 10))
+        capture("3,00", at(day, 18))
+        ledger.importStatement("santander", statement(row(-500, day.minusDays(2), 10_100), row(-100, day, 10_000)), updateBalance = true)
+        assertEquals(9_700L, dao.currentBalances()["santander"])
+        capture("2,00", at(day.plusDays(1), 12))
+        assertEquals(9_500L, dao.currentBalances()["santander"])
+    }
+
+    @Test fun `without asking for it the balance is not touched`() = runBlocking {
+        ledger.setBalance("santander", 777)
+        ledger.importStatement("santander", statement(row(-100, balance = 10_000)), updateBalance = false)
+        assertEquals(777L, dao.currentBalances()["santander"])
+    }
+
+    @Test fun `rows are classified and queued for the sheet`() = runBlocking {
+        ledger.importStatement("santander", statement(row(-100, concept = "MERCADONA 12")), updateBalance = false)
+        val movement = dao.movements().single()
+        assertEquals(Category.GROCERIES, movement.category)
+        assertEquals(movement.uid, dao.outbox(10).single().uid)
+    }
+}

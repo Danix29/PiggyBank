@@ -67,6 +67,10 @@ dependencies {
     implementation(libs.work.runtime)
     implementation(libs.coroutines.android)
     implementation(libs.serialization.json)
+    implementation(libs.pdfbox.android) {
+        // Only for encrypted files, which are refused: it would be most of the size of the app.
+        exclude(group = "org.bouncycastle")
+    }
 
     testImplementation(libs.junit)
     testImplementation(platform(libs.compose.bom))

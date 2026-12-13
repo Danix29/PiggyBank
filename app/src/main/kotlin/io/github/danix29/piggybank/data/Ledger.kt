@@ -16,15 +16,20 @@ import io.github.danix29.piggybank.core.Parsed
 import io.github.danix29.piggybank.core.Reason
 import io.github.danix29.piggybank.core.Repost
 import io.github.danix29.piggybank.core.Source
+import io.github.danix29.piggybank.core.Statement
+import io.github.danix29.piggybank.core.StatementRow
 import io.github.danix29.piggybank.core.following
 import io.github.danix29.piggybank.core.matchesCharge
 import io.github.danix29.piggybank.core.ruleKey
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 data class RawNotice(val source: Source, val key: String, val title: String, val text: String, val originAt: Long)
+
+data class StatementResult(val added: Int, val known: Int)
 
 /** Single writer of the ledger. Every public operation is one transaction. */
 class Ledger(
@@ -275,6 +280,43 @@ class Ledger(
         dao.updateMovement(movement.copy(uid = uid))
         settle(id)
     }
+
+    /**
+     * Adds the rows that are not in the account yet. Each known movement answers for one row only, so importing the same
+     * statement twice adds nothing and two equal purchases stay as two.
+     * With [updateBalance] the account takes the last balance, plus what was captured after the statement.
+     */
+    suspend fun importStatement(accountId: String, statement: Statement, updateBalance: Boolean): StatementResult = db.withTransaction {
+        val present = dao.movementsOfAccount(accountId).filter { it.currency == EUR && it.reviewOf == null }.mapTo(mutableListOf()) { it to it.date(zone) }
+        fun take(row: StatementRow, days: Long): MovementEntity? {
+            // The bank may date a captured payment days later, but a date read from a statement does not change.
+            val match = present.filter { (movement, day) ->
+                movement.amountMinor == row.amountMinor && abs(ChronoUnit.DAYS.between(day, row.date)) <= if (movement.imported) 0 else days
+            }.minByOrNull { (_, day) -> abs(ChronoUnit.DAYS.between(day, row.date)) } ?: return null
+            present.remove(match)
+            return match.first
+        }
+        // Exact dates first, so a payment of the day before does not take the place of another.
+        val unmatched = statement.rows.filter { take(it, 0) == null }.filter { take(it, 3) == null }
+        val categorizer = categorizer()
+        unmatched.forEach { row ->
+            val id = dao.addMovement(
+                MovementEntity(
+                    uid = UUID.randomUUID().toString(), amountMinor = row.amountMinor, concept = row.concept, kind = row.kind,
+                    at = row.date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli(), accountId = accountId,
+                    category = categorizer.categorize(row.concept, row.kind), fixed = true, imported = true,
+                ),
+            )
+            settle(id)
+        }
+        val last = statement.lastBalance
+        if (updateBalance && last != null) {
+            val later = present.filter { (movement, day) -> !movement.imported && !movement.pending && day >= statement.rows.last().date }
+            dao.accounts().find { it.id == accountId }
+                ?.let { dao.putAccount(it.copy(openingMinor = last + later.sumOf { (movement, _) -> movement.amountMinor }, openingAt = now())) }
+        }
+        StatementResult(added = unmatched.size, known = statement.rows.size - unmatched.size)
+    }.also { onChange() }
 
     suspend fun setBalance(accountId: String, minor: Long?) = change {
         dao.accounts().find { it.id == accountId }

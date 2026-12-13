@@ -3,6 +3,7 @@ package io.github.danix29.piggybank
 import android.graphics.Bitmap
 import androidx.compose.material3.Surface
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -109,6 +110,9 @@ class ScreensTest {
         shoot("settings-dark")
         compose.onNodeWithText("Alertas de saldo").performScrollTo()
         shoot("settings-accounts-dark")
+        compose.onNodeWithText("Importar extracto").assertIsEnabled()
+        compose.onNodeWithText("Añadir cuenta").performScrollTo().performClick()
+        compose.onNodeWithText("¿De qué app es?").assertExists()
         compose.onNodeWithText(BuildConfig.VERSION_NAME).performScrollTo()
         shoot("settings-end-dark")
     }
