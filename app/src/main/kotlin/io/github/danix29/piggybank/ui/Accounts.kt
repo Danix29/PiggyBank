@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.data.AccountEntity
 import io.github.danix29.piggybank.formatMoney
 
@@ -58,6 +59,28 @@ fun groupAccounts(accounts: List<AccountEntity>, balances: Map<String, Long>): L
             total = members.mapNotNull { balances[it.id] }.takeIf { it.isNotEmpty() }?.sum(),
         )
     }.sortedBy { it.bank }
+
+private const val MAX_NAME = 40
+
+/** What is wrong with the name of an account, or null. The workbook tells accounts apart by name, so it has to be unique. */
+fun accountNameError(name: String, ownId: String?, accounts: List<AccountEntity>): String? {
+    val wanted = name.trim()
+    return when {
+        wanted.isEmpty() -> "Ponle un nombre."
+        wanted.length > MAX_NAME -> "Demasiado largo."
+        accounts.any { it.id != ownId && it.label.equals(wanted, ignoreCase = true) } -> "Ya tienes una cuenta con ese nombre."
+        else -> null
+    }
+}
+
+/** The ones that receive notices always exist; the rest are up to the user. */
+fun canRemove(accountId: String): Boolean = Source.entries.none { it.accountId == accountId }
+
+/** Leaves out the accounts of apps that are turned off and were never used. */
+fun visibleAccounts(accounts: List<AccountEntity>, usedIds: Set<String>, sources: Set<Source>): List<AccountEntity> = accounts.filter { account ->
+    val source = Source.entries.find { it.accountId == account.id }
+    source == null || source in sources || account.openingMinor != null || account.id in usedIds
+}
 
 @Composable
 fun Bank.color(): Color = if (LocalDark.current) dark else light

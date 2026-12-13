@@ -166,6 +166,15 @@ class SyncTest {
         assertTrue(dao.outbox(10).isEmpty())
     }
 
+    @Test fun `movements without category are classified by the app`() = runBlocking {
+        fun raw(uid: String, concept: String, kind: String) =
+            """{"uid":"$uid","date":"2026-01-05","concept":"$concept","kind":"$kind","amountMinor":-100,"accountId":"b100"}"""
+        importer.run(file(raw("a", "MERCADONA 12", "CARD"), raw("b", "Bizum a Ana - cena", "BIZUM"), raw("c", "QWERTY", "CARD")))
+        assertEquals(mapOf("a" to Category.GROCERIES, "b" to Category.FOOD, "c" to Category.OTHER), dao.movements().associate { it.uid to it.category })
+        assertTrue("guesses are not lessons", dao.rules().isEmpty())
+        assertTrue("so a later correction can still change them", dao.movements().none { it.categoryByUser })
+    }
+
     @Test fun `identities and connection are checked before importing`() {
         listOf("", "-x", "=cmd", "a b", "x".repeat(65)).forEach { assertEquals(it, null, ImportFile.parse("""{"version":1,"movements":[${item(it)}]}""")) }
         fun bridge(secret: String) = ImportFile.parse("""{"version":1,"bridge":{"url":"https://script.google.com/macros/s/a/exec","secret":"$secret"}}""")

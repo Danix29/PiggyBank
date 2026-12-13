@@ -43,7 +43,10 @@ private enum class Tab(val label: String, @param:DrawableRes val icon: Int) {
 typealias Act = (suspend Ledger.() -> Unit) -> Unit
 
 @Composable
-fun Root(state: UiState, preferences: Preferences) {
+fun Root(full: UiState, preferences: Preferences) {
+    val state = remember(full, preferences.sources) {
+        full.copy(accounts = visibleAccounts(full.accounts, full.movements.mapNotNullTo(mutableSetOf()) { it.accountId }, preferences.sources))
+    }
     val app = LocalContext.current.piggy
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }

@@ -281,6 +281,31 @@ class Ledger(
             ?.let { dao.putAccount(it.copy(openingMinor = minor, openingAt = now())) }
     }
 
+    /** [prefix] is the app it belongs to; without one the account stands on its own. */
+    suspend fun addAccount(prefix: String, label: String, minor: Long?) = change {
+        val id = prefix.ifEmpty { "own" } + "_" + UUID.randomUUID().toString().take(8)
+        dao.putAccount(AccountEntity(id, label.trim(), minor, now()))
+    }
+
+    /** Without [minor] only the name changes, so the balance keeps counting from where it did. */
+    suspend fun editAccount(id: String, label: String, minor: Long?) = change {
+        val account = dao.accounts().find { it.id == id } ?: return@change
+        val renamed = account.copy(label = label.trim())
+        dao.putAccount(if (minor == null) renamed else renamed.copy(openingMinor = minor, openingAt = now()))
+        if (renamed.label != account.label) dao.movementsOfAccount(id).filter { !it.imported }.forEach { settle(it.id) }
+    }
+
+    /** Its movements stay, without account. The ones that receive notices cannot be removed. */
+    suspend fun removeAccount(id: String) = change {
+        if (Source.entries.any { it.accountId == id }) return@change
+        dao.movementsOfAccount(id).forEach {
+            dao.updateMovement(it.copy(accountId = null))
+            settle(it.id)
+        }
+        dao.deleteRecurringOfAccount(id)
+        dao.deleteAccount(id)
+    }
+
     suspend fun setBudget(category: Category, limitMinor: Long?) = change {
         if (limitMinor == null || limitMinor <= 0) dao.deleteBudget(category) else dao.putBudget(BudgetEntity(category, limitMinor))
     }
