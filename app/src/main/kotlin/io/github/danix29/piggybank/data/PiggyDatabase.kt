@@ -62,6 +62,9 @@ interface PiggyDao {
     @Query("SELECT * FROM account") suspend fun accounts(): List<AccountEntity>
     @Query("SELECT * FROM account") fun observeAccounts(): Flow<List<AccountEntity>>
     @Upsert suspend fun putAccount(account: AccountEntity)
+    @Query("DELETE FROM account WHERE id = :id") suspend fun deleteAccount(id: String)
+    @Query("SELECT * FROM movement WHERE accountId = :id") suspend fun movementsOfAccount(id: String): List<MovementEntity>
+    @Query("DELETE FROM recurring WHERE accountId = :id") suspend fun deleteRecurringOfAccount(id: String)
 
     /** Same rule as [balances], without loading the history. */
     @Query(

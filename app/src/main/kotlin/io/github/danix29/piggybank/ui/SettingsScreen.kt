@@ -24,6 +24,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -129,6 +130,7 @@ private fun Context.openBatterySettings() =
 fun SettingsScreen(state: UiState, preferences: Preferences, act: Act) {
     val settings = LocalContext.current.piggy.settings
     var account by remember { mutableStateOf<AccountEntity?>(null) }
+    var adding by rememberSaveable { mutableStateOf(false) }
     var showUnread by rememberSaveable { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 8.dp)) {
@@ -142,6 +144,7 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act) {
         }
         Section("Cuentas y saldos") {
             AccountGroups(groupAccounts(state.accounts, state.balances), state.balances, missing = "Poner saldo") { account = it }
+            SecondaryButton("Añadir cuenta") { adding = true }
         }
         Section("Alertas de saldo") {
             val days = preferences.alertDays
@@ -172,7 +175,8 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act) {
         )
     }
 
-    account?.let { selected -> BalanceEditor(selected, state.balances[selected.id], act) { account = null } }
+    account?.let { AccountEditor(it, state, act) { account = null } }
+    if (adding) AccountEditor(null, state, act) { adding = false }
     if (showUnread) UnreadSheet(state, act) { showUnread = false }
 }
 
@@ -328,19 +332,49 @@ fun ImportCard() {
     }
 }
 
+/** Creates an account when [account] is null. */
 @Composable
-private fun BalanceEditor(account: AccountEntity, current: Long?, act: Act, onClose: () -> Unit) {
-    var text by rememberSaveable { mutableStateOf(current?.let(::typed).orEmpty()) }
+private fun AccountEditor(account: AccountEntity?, state: UiState, act: Act, onClose: () -> Unit) {
+    val current = account?.let { state.balances[it.id] }
+    val initial = current?.let(::typed).orEmpty()
+    var name by rememberSaveable { mutableStateOf(account?.label.orEmpty()) }
+    var bank by rememberSaveable { mutableStateOf(Bank.OTHER) }
+    var text by rememberSaveable { mutableStateOf(initial) }
     var negative by rememberSaveable { mutableStateOf((current ?: 0) < 0) }
-    val minor = parseTypedAmount(text)
+    var removing by rememberSaveable { mutableStateOf(false) }
+    val minor = parseTypedAmount(text)?.let { if (negative) -it else it }
+    val nameError = accountNameError(name, account?.id, state.accounts)
+
     Sheet(onClose) {
-        Text(account.label, style = MaterialTheme.typography.titleLarge)
+        Text(if (account == null) "Nueva cuenta" else "Editar cuenta", style = MaterialTheme.typography.titleLarge)
+        OutlinedTextField(
+            name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Nombre") },
+            isError = name.isNotEmpty() && nameError != null, supportingText = nameError?.takeIf { name.isNotEmpty() }?.let { { Text(it) } },
+        )
+        if (account == null) {
+            Muted("¿De qué app es?")
+            Choices(Bank.entries.filter { it != Bank.CASH }, bank, { it.label.ifEmpty { "Otra" } }, icon = { BankDot(it) }) { bank = it }
+        }
         AmountField(text, "Saldo actual") { text = it }
-        Toggle("Saldo negativo", null, negative) { negative = it }
+        Toggle("Saldo negativo", "Para deudas o tarjetas de crédito.", negative) { negative = it }
         Muted("Copia el saldo que muestra tu banco ahora. Los movimientos siguientes lo actualizarán.")
         Row {
-            Button(enabled = minor != null, onClick = { act { setBalance(account.id, if (negative) -minor!! else minor) }; onClose() }) { Text("Guardar") }
+            Button(
+                enabled = nameError == null && (text.isBlank() || minor != null),
+                onClick = {
+                    // An untouched balance is not a new starting point: it would hide movements still to arrive.
+                    val balance = minor?.takeIf { account == null || it != current }
+                    act { if (account == null) addAccount(bank.prefix, name, balance) else editAccount(account.id, name, balance) }
+                    onClose()
+                },
+            ) { Text("Guardar") }
             if (current != null) TextButton(onClick = { act { setBalance(account.id, null) }; onClose() }) { Text("Dejar de calcular") }
+        }
+        if (account != null && canRemove(account.id)) {
+            if (removing) Muted("Sus movimientos se conservan sin cuenta. Sus pagos recurrentes se borran.")
+            TextButton(onClick = { if (removing) { act { removeAccount(account.id) }; onClose() } else removing = true }) {
+                Text(if (removing) "Toca otra vez para quitarla" else "Quitar cuenta", color = MaterialTheme.colorScheme.error)
+            }
         }
     }
 }

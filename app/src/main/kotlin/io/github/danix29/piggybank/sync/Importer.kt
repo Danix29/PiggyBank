@@ -1,6 +1,7 @@
 package io.github.danix29.piggybank.sync
 
 import androidx.room.withTransaction
+import io.github.danix29.piggybank.core.Categorizer
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Frequency
 import io.github.danix29.piggybank.core.Kind
@@ -25,7 +26,8 @@ data class ImportedMovement(
     val uid: String,
     val date: String,
     val concept: String,
-    val category: String,
+    /** Left out when nobody has reviewed it: the app decides, as it does with a notice. */
+    val category: String? = null,
     val kind: Kind,
     val amountMinor: Long,
     val accountId: String,
@@ -72,7 +74,7 @@ data class ImportFile(
         fun parse(text: String): ImportFile? = runCatching {
             json.decodeFromString<ImportFile>(text).also { file ->
                 require(file.version == 1)
-                file.movements.forEach { require(uidPattern.matches(it.uid)); LocalDate.parse(it.date); requireNotNull(categoryOf(it.category)) }
+                file.movements.forEach { require(uidPattern.matches(it.uid)); LocalDate.parse(it.date); require(it.category == null || categoryOf(it.category) != null) }
                 file.recurring.forEach { LocalDate.parse(it.nextDue); requireNotNull(categoryOf(it.category)); require(it.amountMinor > 0) }
                 require(file.movements.isNotEmpty() || file.recurring.isNotEmpty() || file.accounts.isNotEmpty() || file.bridge != null)
                 require(file.bridge == null || (isBridgeUrl(file.bridge.url) && file.bridge.secret.isNotBlank()))
@@ -110,6 +112,7 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
         val known = present.mapTo(mutableSetOf()) { it.uid }
         val captured = present.filter { !it.imported && !it.pending }.mapTo(mutableListOf()) { Captured(it, it.date(zone)) }
         val new = mutableListOf<MovementEntity>()
+        val categorizer = Categorizer(dao.rules().associate { it.merchantKey to it.category })
         incoming.filter { it.uid !in known }.forEach { item ->
             val day = LocalDate.parse(item.date)
             val twin = captured.filter {
@@ -119,7 +122,7 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
                 captured -= twin
                 ledger.adopt(twin.movement.id, item.uid)
             } else {
-                new += item.toEntity(day)
+                new += item.toEntity(day, categorizer)
             }
         }
         dao.addMovements(new)
@@ -140,15 +143,15 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
         }
     }
 
-    private fun ImportedMovement.toEntity(day: LocalDate) = MovementEntity(
+    private fun ImportedMovement.toEntity(day: LocalDate, categorizer: Categorizer) = MovementEntity(
         uid = uid, amountMinor = amountMinor, concept = concept, kind = kind,
         at = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli(), accountId = accountId,
-        category = categoryOf(category)!!, categoryByUser = true, fixed = true, imported = true,
+        category = category?.let(::categoryOf) ?: categorizer.categorize(concept, kind), categoryByUser = category != null, fixed = true, imported = true,
     )
 
     /** The workbook already has them, so nothing is queued for synchronization. */
     private suspend fun replaceCategories(incoming: List<ImportedMovement>) {
-        val reviewed = incoming.associate { it.uid to categoryOf(it.category)!! }
+        val reviewed = incoming.filter { it.category != null }.associate { it.uid to categoryOf(it.category!!)!! }
         dao.updateMovements(
             dao.movements().filter { it.transferId == null && reviewed[it.uid].let { new -> new != null && new != it.category } }
                 .map { it.copy(category = reviewed.getValue(it.uid), categoryByUser = true) },
@@ -158,7 +161,7 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
     /** The generic categories teach nothing: they usually mean that it was never classified. */
     private suspend fun learn(movements: List<ImportedMovement>, replace: Boolean) {
         val known = if (replace) emptySet() else dao.rules().map { it.merchantKey }.toSet()
-        movements.groupBy({ ruleKey(it.concept, it.kind) }, { categoryOf(it.category)!! })
+        movements.filter { it.category != null }.groupBy({ ruleKey(it.concept, it.kind) }, { categoryOf(it.category!!)!! })
             .filterKeys { it.isNotEmpty() && it !in known }
             .forEach { (key, categories) ->
                 val usual = categories.groupingBy { it }.eachCount().maxBy { it.value }.key
