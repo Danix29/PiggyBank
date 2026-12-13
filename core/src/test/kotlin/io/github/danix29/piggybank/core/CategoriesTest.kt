@@ -92,6 +92,11 @@ class CategoriesTest {
         assertEquals(Category.SALARY, learned("COLEGIO EJEMPLO MADRID, S.L" to Category.SALARY).categorize("COLEGIO EJEMPLO", Kind.TRANSFER))
     }
 
+    @Test fun `sales are told apart from other income`() {
+        assertEquals(Category.SALES, plain.categorize("Stripe Technology Europe Ltd", Kind.TRANSFER))
+        assertEquals(Category.SALES, bizum("venta bici"))
+    }
+
     @Test fun `unknown shop is other`() = assertEquals(Category.OTHER, plain.categorize("XYZ", Kind.CARD))
 
     @Test fun `savings and investment are internal`() =
