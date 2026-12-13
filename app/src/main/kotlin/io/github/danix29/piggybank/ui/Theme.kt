@@ -36,9 +36,10 @@ private val sunny = lightColorScheme(
     outline = Color(0xFF8A8685), outlineVariant = Color(0xFFE3DDDC), error = Color(0xFFB3261E),
 )
 
-data class MoneyColors(val income: Color, val warning: Color)
+/** Blue and coral stay apart for color-blind readers, unlike green and red. */
+data class MoneyColors(val income: Color, val expense: Color, val warning: Color)
 
-val LocalMoneyColors = staticCompositionLocalOf { MoneyColors(Color.Green, Color.Yellow) }
+val LocalMoneyColors = staticCompositionLocalOf { MoneyColors(Color.Blue, Color.Red, Color.Yellow) }
 
 @Composable
 fun ThemeMode.isDark(): Boolean = when (this) {
@@ -49,7 +50,8 @@ fun ThemeMode.isDark(): Boolean = when (this) {
 
 @Composable
 fun PiggyTheme(dark: Boolean, content: @Composable () -> Unit) {
-    val money = if (dark) MoneyColors(Color(0xFF86D993), Color(0xFFFFC46B)) else MoneyColors(Color(0xFF1E7A35), Color(0xFF8A5300))
+    val money = if (dark) MoneyColors(Color(0xFF3987E5), Color(0xFFE66767), Color(0xFFFFC46B))
+    else MoneyColors(Color(0xFF2A78D6), Color(0xFFE34948), Color(0xFF8A5300))
     CompositionLocalProvider(LocalMoneyColors provides money) {
         MaterialTheme(colorScheme = if (dark) amoled else sunny, content = content)
     }

@@ -34,7 +34,7 @@ import java.time.LocalDate
 /** Renders every tab with synthetic data. Images go to build/screens. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(application = NoticeListenerTest.QuietApp::class, qualifiers = "es-rES-w411dp-h891dp-xhdpi")
+@Config(application = NoticeListenerTest.QuietApp::class, qualifiers = "es-rES-w384dp-h824dp-xhdpi")
 class ScreensTest {
     @get:Rule val compose = createComposeRule()
     private val now = System.currentTimeMillis()
@@ -44,8 +44,15 @@ class ScreensTest {
         id = id, uid = "$id", amountMinor = minor, concept = concept, kind = kind, at = now - id * 1_000, accountId = "b100", category = category,
     )
 
+    /** A year of made-up history so the charts have something to draw. */
+    private val history = (10L..370L).filter { it % 3 != 0L }.map { i ->
+        val income = i % 28 == 0L
+        movement(i, if (income) 60_000 + i * 50 else -(700 + (i * 7_919) % 5_200), listOf("Tienda Norte", "Mercado Sur", "Taller Este", "Cine Oeste")[(i % 4).toInt()], if (income) Category.TRANSFER else Category.entries[(i % 5).toInt()])
+            .copy(at = now - i * 86_400_000L, kind = if (income) Kind.TRANSFER else Kind.CARD)
+    }
+
     private val state = UiState(
-        movements = listOf(
+        movements = history + listOf(
             movement(1, -2_340, "Supermercado Ejemplo", Category.GROCERIES),
             movement(2, 80_000, "Empresa Ejemplo", Category.TRANSFER, Kind.TRANSFER),
             movement(3, -1_250, "Café Ejemplo", Category.FOOD),
@@ -80,9 +87,14 @@ class ScreensTest {
 
     @Test fun `every tab opens`() {
         show(dark = true)
-        compose.onNodeWithText("Movimientos").performClick()
+        compose.onNodeWithText("Historial").performClick()
         shoot("movements-dark")
-        compose.onNodeWithText("Planificación").performClick()
+        compose.onNodeWithText("Análisis").performClick()
+        shoot("analysis-dark")
+        compose.onNodeWithText("Ritmo de gasto").performScrollTo()
+        compose.onNodeWithText("Dónde más gastas").performScrollTo()
+        shoot("analysis-end-dark")
+        compose.onNodeWithText("Plan").performClick()
         shoot("planning-dark")
         compose.onNodeWithText("Ajustes").performClick()
         shoot("settings-dark")
@@ -93,5 +105,7 @@ class ScreensTest {
     @Test fun `light theme renders`() {
         show(dark = false)
         shoot("home-light")
+        compose.onNodeWithText("Análisis").performClick()
+        shoot("analysis-light")
     }
 }

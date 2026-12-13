@@ -1,0 +1,201 @@
+package io.github.danix29.piggybank.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import io.github.danix29.piggybank.R
+import io.github.danix29.piggybank.SPANISH
+import io.github.danix29.piggybank.core.DayTotal
+import io.github.danix29.piggybank.core.Kind
+import io.github.danix29.piggybank.core.cumulativeSpending
+import io.github.danix29.piggybank.core.dailyTotals
+import io.github.danix29.piggybank.core.merchantKey
+import io.github.danix29.piggybank.core.monthlySeries
+import io.github.danix29.piggybank.formatMoney
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import kotlin.math.abs
+
+private val monthName = DateTimeFormatter.ofPattern("MMMM yyyy", SPANISH)
+private val dayTitle = DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", SPANISH)
+
+fun YearMonth.title(): String = format(monthName).replaceFirstChar { it.uppercase() }
+
+@Composable
+fun MonthHeader(back: Int, onChange: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        IconButton(onClick = { onChange(back + 1) }) { Glyph(R.drawable.ic_back, "Mes anterior") }
+        Text(YearMonth.now().minusMonths(back.toLong()).title(), style = MaterialTheme.typography.titleMedium)
+        IconButton(onClick = { onChange(back - 1) }, enabled = back > 0) {
+            Glyph(R.drawable.ic_next, "Mes siguiente", if (back > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant)
+        }
+    }
+}
+
+@Composable
+fun AnalysisScreen(state: UiState, onOpen: (Long) -> Unit) {
+    var back by rememberSaveable { mutableIntStateOf(0) }
+    val month = YearMonth.now().minusMonths(back.toLong())
+    val lines = remember(state) { state.movements.map { it.line(state.zone) } }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+        MonthHeader(back) { back = it }
+        val totals = remember(lines, month) { dailyTotals(lines, month) }
+        MonthCalendar(month, totals, state, onOpen)
+
+        Section("Ingresos y gastos") {
+            var count by rememberSaveable { mutableIntStateOf(6) }
+            val points = remember(lines, month, count) { monthlySeries(lines, month, count) }
+            var selected by rememberSaveable(month, count) { mutableIntStateOf(count - 1) }
+            val point = points[selected.coerceIn(points.indices)]
+            Choices(listOf(6, 12), count, { "$it meses" }) { count = it }
+            Text(point.month.title(), Modifier.padding(top = 8.dp), fontWeight = FontWeight.Medium)
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+                LegendKey("Ingresos ${formatMoney(point.income)}", LocalMoneyColors.current.income)
+                LegendKey("Gastos ${formatMoney(point.expense)}", LocalMoneyColors.current.expense)
+            }
+            Muted("Neto ${signed(point.net)}", Modifier.padding(bottom = 10.dp))
+            IncomeExpenseChart(points, selected) { selected = it }
+        }
+
+        Section("Ritmo de gasto") {
+            val today = LocalDate.now()
+            val length = maxOf(month.lengthOfMonth(), month.minusMonths(1).lengthOfMonth())
+            val until = if (month == YearMonth.from(today)) today.dayOfMonth else month.lengthOfMonth()
+            val current = remember(lines, month, until) { cumulativeSpending(lines, month, until) }
+            val previous = remember(lines, month) { cumulativeSpending(lines, month.minusMonths(1), 31) }
+            var day by rememberSaveable(month) { mutableIntStateOf(until) }
+            Text("Hasta el día $day", fontWeight = FontWeight.Medium)
+            Column(Modifier.padding(top = 4.dp, bottom = 10.dp), Arrangement.spacedBy(4.dp)) {
+                val now = current.getOrNull(day - 1)?.let(::formatMoney) ?: "aún sin datos"
+                LegendKey("${month.title()}: $now", LocalMoneyColors.current.expense)
+                val before = previous.getOrElse(day - 1) { previous.last() }
+                LegendKey("${month.minusMonths(1).title()}: ${formatMoney(before)}", MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            SpendingPaceChart(current, previous, length, day) { day = it }
+        }
+
+        val shops = remember(state, month) { topShops(state, month) }
+        if (shops.isNotEmpty()) {
+            Section("Dónde más gastas") {
+                shops.forEach { (name, times, spent) ->
+                    Line(name, if (times == 1) "1 compra" else "$times compras", formatMoney(spent))
+                    Bar(spent.toFloat() / shops.first().third, LocalMoneyColors.current.expense)
+                }
+            }
+        }
+    }
+}
+
+private fun signed(minor: Long) = (if (minor > 0) "+" else "") + formatMoney(minor)
+
+private fun topShops(state: UiState, month: YearMonth): List<Triple<String, Int, Long>> = state.movements
+    .filter { !it.pending && !it.internal && it.amountMinor < 0 && it.kind != Kind.BIZUM && YearMonth.from(it.date(state.zone)) == month }
+    .groupBy { merchantKey(it.concept) }.filterKeys { it.isNotEmpty() }
+    .map { (_, all) -> Triple(all.first().concept, all.size, -all.sumOf { it.amountMinor }) }
+    .sortedByDescending { it.third }.take(5)
+
+/** Each day shows its net. The sign tells income from expense, so color is never the only clue. */
+@Composable
+private fun MonthCalendar(month: YearMonth, totals: Map<LocalDate, DayTotal>, state: UiState, onOpen: (Long) -> Unit) {
+    var chosen by rememberSaveable(month) { mutableStateOf<LocalDate?>(null) }
+    val largest = totals.values.maxOfOrNull { abs(it.net) }?.coerceAtLeast(1) ?: 1
+    val days = List(month.atDay(1).dayOfWeek.value - 1) { null } + (1..month.lengthOfMonth()).map { month.atDay(it) }
+
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)) {
+        listOf("L", "M", "X", "J", "V", "S", "D").forEach {
+            Text(it, Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    days.chunked(7).forEach { week ->
+        Row(Modifier.fillMaxWidth().padding(bottom = 3.dp), Arrangement.spacedBy(3.dp)) {
+            week.forEach { day ->
+                if (day == null) Box(Modifier.weight(1f))
+                else DayCell(day, totals[day], largest, day == chosen, Modifier.weight(1f)) { chosen = if (chosen == day) null else day }
+            }
+            repeat(7 - week.size) { Box(Modifier.weight(1f)) }
+        }
+    }
+    val day = chosen
+    if (day == null) {
+        Muted("Toca un día para ver sus movimientos.", Modifier.padding(top = 6.dp))
+        return
+    }
+    val total = totals[day]
+    Panel(Modifier.padding(top = 8.dp)) {
+        Text(day.format(dayTitle).replaceFirstChar { it.uppercase() }, fontWeight = FontWeight.Medium)
+        if (total != null) {
+            Muted("Ingresos ${formatMoney(total.income)} · Gastos ${formatMoney(total.expense)} · Neto ${signed(total.net)}")
+        }
+        val movements = state.movements.filter { it.date(state.zone) == day }
+        if (movements.isEmpty()) Muted("Sin movimientos.")
+        movements.forEach { MovementRow(it, state, onClick = { onOpen(it.id) }) }
+    }
+}
+
+@Composable
+private fun DayCell(day: LocalDate, total: DayTotal?, largest: Long, chosen: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val colors = LocalMoneyColors.current
+    val shape = RoundedCornerShape(8.dp)
+    val net = total?.net ?: 0
+    // Three steps are enough to spot the heavy days and keep the text readable on top.
+    val strength = when {
+        net == 0L -> 0f
+        abs(net) * 3 > largest * 2 -> 0.42f
+        abs(net) * 3 > largest -> 0.28f
+        else -> 0.15f
+    }
+    val fill = if (strength == 0f) Color.Transparent else (if (net > 0) colors.income else colors.expense).copy(alpha = strength)
+    val line = when {
+        chosen -> MaterialTheme.colorScheme.onSurface
+        day == LocalDate.now() -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+    Column(
+        modifier.height(50.dp).clip(shape).background(fill).border(1.dp, line, shape).clickable(onClick = onClick)
+            .clearAndSetSemantics {
+                contentDescription = day.format(dayTitle) + if (total == null) ", sin movimientos" else ", neto ${signed(net)}"
+                selected = chosen
+                onClick { onClick(); true }
+            }.padding(vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text("${day.dayOfMonth}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (total != null) {
+            Text((if (net > 0) "+" else "") + compactEuros(net), maxLines = 1, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium)
+        }
+    }
+}

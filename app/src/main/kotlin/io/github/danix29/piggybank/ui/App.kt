@@ -31,8 +31,9 @@ import kotlinx.coroutines.launch
 
 private enum class Tab(val label: String, @param:DrawableRes val icon: Int) {
     HOME("Inicio", R.drawable.ic_home),
-    MOVEMENTS("Movimientos", R.drawable.ic_list),
-    PLANNING("Planificación", R.drawable.ic_plan),
+    MOVEMENTS("Historial", R.drawable.ic_list),
+    ANALYSIS("Análisis", R.drawable.ic_chart),
+    PLANNING("Plan", R.drawable.ic_plan),
     SETTINGS("Ajustes", R.drawable.ic_settings),
 }
 
@@ -71,6 +72,7 @@ fun Root(state: UiState, preferences: Preferences) {
             when (tab) {
                 Tab.HOME -> HomeScreen(state, act, onOpen = { openId = it }, onPlan = { tab = Tab.PLANNING })
                 Tab.MOVEMENTS -> MovementsScreen(state, onOpen = { openId = it })
+                Tab.ANALYSIS -> AnalysisScreen(state, onOpen = { openId = it })
                 Tab.PLANNING -> PlanningScreen(state, act)
                 Tab.SETTINGS -> SettingsScreen(state, preferences, act)
             }
