@@ -10,7 +10,7 @@ const sha = (text) => createHash('sha256').update(text).digest();
 const source = readFileSync(new URL('./Code.gs', import.meta.url), 'utf8')
   .replace('__SECRET_SHA256__', sha(SECRET).toString('hex'));
 
-function start() {
+function start({ code = source, broken = false } = {}) {
   const sheets = new Map();
   const written = [];
   const store = (value) => {
@@ -31,7 +31,7 @@ function start() {
   };
   const book = {
     getSheetByName: (name) => sheets.get(name) ?? null,
-    insertSheet: (name) => { sheets.set(name, makeSheet()); return sheets.get(name); },
+    insertSheet: (name) => { if (broken) throw new Error('Sheet 1keK3 owned by ana@example.com'); sheets.set(name, makeSheet()); return sheets.get(name); },
   };
   const context = vm.createContext({
     SpreadsheetApp: { getActiveSpreadsheet: () => book, flush() {} },
@@ -39,7 +39,7 @@ function start() {
     Utilities: { DigestAlgorithm: { SHA_256: 1 }, computeDigest: (_, text) => [...sha(text)].map((b) => (b > 127 ? b - 256 : b)) },
     ContentService: { MimeType: { JSON: 1 }, createTextOutput: (body) => ({ setMimeType: () => JSON.parse(body) }) },
   });
-  vm.runInContext(source, context);
+  vm.runInContext(code, context);
   const post = (body) => context.doPost({ postData: { contents: typeof body === 'string' ? body : JSON.stringify(body) } });
   return { post, call: (action, rest) => post({ secret: SECRET, action, ...rest }), rows: () => sheets.get('Movimientos')?.rows ?? [], written };
 }
@@ -102,6 +102,25 @@ test('one invalid change rejects the whole batch', () => {
   for (const rest of bad) assert.equal(call('push', { changes: [change('ok'), change('b', rest)] }).ok, false);
   assert.ok(rows().length <= 1);
   assert.equal(call('push', { changes: Array.from({ length: 201 }, (_, i) => change(`x${i}`)) }).ok, false);
+});
+
+test('no text of a change can become a formula', () => {
+  const { call, rows } = start();
+  const texts = { category: '=1+1', type: '+1', account: '@SUM(A1)' };
+  call('push', { changes: [change('007', texts)] });
+  assert.deepEqual([rows()[1][0], rows()[1][5], rows()[1][6], rows()[1][8]], ['007', '=1+1', '+1', '@SUM(A1)']);
+  for (const uid of ['-1', '', '=a', 'a b']) assert.equal(call('push', { changes: [change(uid)] }).error, 'bad change');
+});
+
+test('a script without its hash answers nobody', () => {
+  const { post } = start({ code: readFileSync(new URL('./Code.gs', import.meta.url), 'utf8') });
+  for (const secret of [SECRET, '__SECRET_SHA256__', '']) assert.equal(post({ secret, action: 'ping' }).error, 'denied');
+});
+
+test('unexpected failures do not tell internal details', () => {
+  const { call } = start({ broken: true });
+  assert.deepEqual(call('pull', { since: 0 }), { ok: false, error: 'internal error' });
+  assert.equal(call('push', { changes: 'x' }).error, 'bad changes');
 });
 
 test('long lists come in pages', () => {

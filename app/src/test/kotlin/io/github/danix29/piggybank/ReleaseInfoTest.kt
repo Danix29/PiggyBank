@@ -1,14 +1,19 @@
 package io.github.danix29.piggybank
 
+import io.github.danix29.piggybank.update.copyLimited
 import io.github.danix29.piggybank.update.isCheckDue
 import io.github.danix29.piggybank.update.parseRelease
+import io.github.danix29.piggybank.update.readLimited
 import io.github.danix29.piggybank.update.sha256
 import io.github.danix29.piggybank.update.shouldInstallOnOpen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 
 class ReleaseInfoTest {
     private val hash = "a".repeat(64)
@@ -50,6 +55,14 @@ class ReleaseInfoTest {
         assertTrue(shouldInstallOnOpen(readyCode = 9, attemptedCode = 8, sinceOpened = 20_000))
         assertFalse("in the middle of use", shouldInstallOnOpen(readyCode = 9, attemptedCode = 0, sinceOpened = 20_001))
         assertFalse("already refused", shouldInstallOnOpen(readyCode = 9, attemptedCode = 9, sinceOpened = 3_000))
+    }
+
+    @Test fun `downloads stop at the limit`() {
+        assertEquals("abc", "abc".byteInputStream().readLimited(3).decodeToString())
+        assertThrows(IOException::class.java) { "abcd".byteInputStream().readLimited(3) }
+        val out = ByteArrayOutputStream()
+        assertThrows(IOException::class.java) { ByteArray(200_000).inputStream().copyLimited(out, 100_000) }
+        assertTrue("nothing beyond the limit is written", out.size() <= 100_000)
     }
 
     @Test fun `hash of known content`() = assertEquals(

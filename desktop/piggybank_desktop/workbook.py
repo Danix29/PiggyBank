@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 from collections.abc import Iterator
@@ -12,6 +13,8 @@ from typing import Any
 
 import pythoncom
 import win32com.client
+
+log = logging.getLogger("piggybank")
 
 BACKUPS = "Copias PiggyBank"
 KEEP = 10
@@ -62,6 +65,17 @@ def count_errors(book: Any) -> int:
     return total
 
 
+def shut_down(book: Any, excel: Any) -> None:
+    """Each step on its own: a book that does not close must not leave a hidden Excel running."""
+    for target, close in ((book, lambda: book.Close(False)), (excel, lambda: excel.Quit())):
+        if target is None:
+            continue
+        try:
+            close()
+        except Exception as error:  # noqa: BLE001 - the original error matters more than this one
+            log.warning("Excel no ha respondido al cerrar: %s", type(error).__name__)
+
+
 @contextmanager
 def edit(path: Path) -> Iterator[Any]:
     """Opens a working copy. The original is replaced only if the block ends well and no new error shows up."""
@@ -94,10 +108,7 @@ def edit(path: Path) -> Iterator[Any]:
         back_up(path)
         os.replace(work, path)
     finally:
-        if book is not None:
-            book.Close(False)
-        if excel is not None:
-            excel.Quit()
+        shut_down(book, excel)
         book = excel = None
         pythoncom.CoUninitialize()
         work.unlink(missing_ok=True)

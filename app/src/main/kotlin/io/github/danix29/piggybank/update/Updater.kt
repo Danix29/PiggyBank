@@ -95,7 +95,7 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
 
     private fun download() {
         mutable.value = UpdateState.Checking
-        val info = request(RELEASE_INFO_URL) { it.readBytes().decodeToString() }
+        val info = request(RELEASE_INFO_URL) { it.readLimited(MAX_INFO).decodeToString() }
         val release = info?.let { parseRelease(it, BuildConfig.VERSION_CODE) }
         if (release == null) {
             mutable.value = UpdateState.UpToDate
@@ -103,8 +103,9 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
             return
         }
         mutable.value = UpdateState.Downloading(release.versionName)
-        request(release.apkUrl) { input -> apk.outputStream().use { input.copyTo(it) } }
-            ?: throw IOException("missing package")
+        val part = File(context.cacheDir, "$APK.part")
+        request(release.apkUrl) { input -> part.outputStream().use { input.copyLimited(it, MAX_APK) } } ?: throw IOException("missing package")
+        if (!part.renameTo(apk)) throw IOException("cannot store the package")
         if (!isTrusted(release)) {
             apk.delete()
             fail("La descarga no ha superado la comprobación de seguridad.")
@@ -153,10 +154,17 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
             setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         }
         val id = installer.createSession(params)
+        // Written before the commit, because the answer may reach a process started again.
+        store.edit(commit = true) { putInt(SESSION, id) }
         installer.openSession(id).use { session ->
-            session.openWrite("piggybank", 0, apk.length()).use { out ->
-                apk.inputStream().use { it.copyTo(out) }
-                session.fsync(out)
+            try {
+                session.openWrite("piggybank", 0, apk.length()).use { out ->
+                    apk.inputStream().use { it.copyTo(out) }
+                    session.fsync(out)
+                }
+            } catch (e: Exception) {
+                session.abandon()
+                throw e
             }
             val result = PendingIntent.getBroadcast(
                 context, id, Intent(context, InstallReceiver::class.java).setAction(InstallReceiver.RESULT),
@@ -168,6 +176,13 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
 
     companion object {
         private const val APK = "update.apk"
+        private const val MAX_INFO = 64L * 1024
+        private const val MAX_APK = 50L * 1024 * 1024
+        private const val SESSION = "session"
+
+        /** Only the answer to our own last installation is trusted. */
+        fun isCurrentSession(context: Context, id: Int): Boolean =
+            id != -1 && id == context.getSharedPreferences("update", Context.MODE_PRIVATE).getInt(SESSION, -1)
 
         fun deleteDownloads(context: Context) {
             context.cacheDir.listFiles { file -> file.name.startsWith(APK) }?.forEach { it.delete() }

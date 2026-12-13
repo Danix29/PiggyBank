@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.content.edit
+import io.github.danix29.piggybank.update.readLimited
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -91,8 +92,6 @@ fun checkReply(text: String) {
 }
 
 class BridgeClient(private val address: BridgeAddress) {
-    private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
-
     /** Throws unless the sheet confirms that everything was stored. */
     fun push(changes: List<Change>) {
         require(isBridgeUrl(address.url))
@@ -100,14 +99,20 @@ class BridgeClient(private val address: BridgeAddress) {
         try {
             connection.requestMethod = "POST"
             connection.doOutput = true
+            connection.useCaches = false
             connection.connectTimeout = 20_000
             connection.readTimeout = 60_000
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             connection.outputStream.use { it.write(json.encodeToString(Push(address.secret, "push", changes)).encodeToByteArray()) }
             checkStatus(connection.responseCode)
-            checkReply(connection.inputStream.use { it.readBytes().decodeToString() })
+            checkReply(connection.inputStream.use { it.readLimited(MAX_REPLY).decodeToString() })
         } finally {
             connection.disconnect()
         }
+    }
+
+    private companion object {
+        val json = Json { encodeDefaults = true }
+        const val MAX_REPLY = 64L * 1024
     }
 }

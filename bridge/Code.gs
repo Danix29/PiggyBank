@@ -8,6 +8,7 @@ const SHEET_NAME = 'Movimientos';
 const HEADER = ['ID', 'Orden', 'Borrado', 'Fecha', 'Concepto', 'Categoría', 'Tipo', 'Importe', 'Cuenta', 'Interno', 'Cambio'];
 const MAX_CHANGES = 200;
 const PAGE = 500;
+const KNOWN_ERRORS = ['bad changes', 'bad change'];
 
 function doGet() {
   return reply({ ok: false, error: 'post only' });
@@ -30,7 +31,8 @@ function doPost(e) {
     if (request.action === 'pull') return reply(pull(Number(request.since) || 0));
     return reply({ ok: false, error: 'unknown action' });
   } catch (error) {
-    return reply({ ok: false, error: String(error.message || error) });
+    const known = KNOWN_ERRORS.includes(error.message);
+    return reply({ ok: false, error: known ? error.message : 'internal error' });
   } finally {
     lock.releaseLock();
   }
@@ -51,7 +53,7 @@ function push(changes) {
     if (index !== undefined && Number(known[index][10]) >= change.changedAt) return;
     order += 1;
     const row = [
-      change.uid, order, change.deleted, text(change.date), text(change.concept), text(change.category),
+      text(change.uid), order, change.deleted, text(change.date), text(change.concept), text(change.category),
       text(change.type), change.amountMinor / 100, text(change.account), change.internal, change.changedAt,
     ];
     if (index === undefined) {
@@ -84,7 +86,7 @@ function pull(since) {
 }
 
 function validate(change) {
-  const valid = change && /^[A-Za-z0-9-]{1,64}$/.test(change.uid) && Number.isSafeInteger(change.changedAt) &&
+  const valid = change && /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/.test(change.uid) && Number.isSafeInteger(change.changedAt) &&
     typeof change.deleted === 'boolean' && Number.isSafeInteger(change.amountMinor) &&
     typeof change.internal === 'boolean' && /^\d{4}-\d{2}-\d{2}$/.test(change.date) &&
     ['concept', 'category', 'type', 'account'].every((key) => typeof change[key] === 'string' && change[key].length <= 300);
@@ -108,7 +110,7 @@ function openSheet() {
 
 /** Compares hashes over their full length, so the time taken says nothing about the secret. */
 function isSecret(secret) {
-  if (typeof secret !== 'string') return false;
+  if (typeof secret !== 'string' || !/^[0-9a-f]{64}$/.test(SECRET_SHA256)) return false;
   const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, secret);
   const hash = bytes.map((b) => ((b + 256) % 256).toString(16).padStart(2, '0')).join('');
   let difference = hash.length ^ SECRET_SHA256.length;

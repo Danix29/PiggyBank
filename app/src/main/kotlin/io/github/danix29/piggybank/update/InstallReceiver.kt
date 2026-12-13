@@ -21,6 +21,7 @@ class InstallReceiver : BroadcastReceiver() {
     }
 
     private fun onResult(context: Context, intent: Intent) {
+        if (!Updater.isCurrentSession(context, intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1))) return
         when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_SUCCESS -> Unit
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {

@@ -157,6 +157,22 @@ class SyncTest {
         assertTrue(dao.outbox(10).isEmpty())
     }
 
+    @Test fun `identities and connection are checked before importing`() {
+        listOf("", "-x", "=cmd", "a b", "x".repeat(65)).forEach { assertEquals(it, null, ImportFile.parse("""{"version":1,"movements":[${item(it)}]}""")) }
+        fun bridge(secret: String) = ImportFile.parse("""{"version":1,"bridge":{"url":"https://script.google.com/macros/s/a/exec","secret":"$secret"}}""")
+        assertEquals("s", bridge("s")!!.bridge!!.secret)
+        assertEquals(null, bridge("  "))
+    }
+
+    @Test fun `a file that is too big is not even read`() {
+        val file = java.io.File.createTempFile("import", ".json")
+        file.writeText("{\"version\":1,\"movements\":[${item("a")}]}")
+        assertEquals(1, ImportFile.read(file)!!.movements.size)
+        java.io.RandomAccessFile(file, "rw").use { it.setLength(ImportFile.MAX_BYTES + 1) }
+        assertEquals(null, ImportFile.read(file))
+        file.delete()
+    }
+
     @Test fun `unknown data is refused as a whole`() {
         assertEquals(null, ImportFile.parse("{}"))
         assertEquals(null, ImportFile.parse("""{"version":2,"movements":[]}"""))
