@@ -1,0 +1,186 @@
+"""Uses the real Excel with made-up data. Run: python -m pytest desktop"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+
+import openpyxl
+import pytest
+
+from piggybank_desktop import bridge as bridge_module
+from piggybank_desktop import sync as sync_module
+from piggybank_desktop.bridge import Bridge, BridgeError, Change
+from piggybank_desktop.config import Config
+from piggybank_desktop.workbook import BACKUPS, WorkbookBusy, WorkbookDamaged, back_up, edit
+
+SHEET = "📋 Movimientos"
+URL = "https://script.google.com/macros/s/abc/exec"
+
+
+def change(uid: str = "n1", order: int = 1, **rest: object) -> Change:
+    base = Change(uid, order, False, "2026-12-13", "Tienda", "Inversión", "Gasto", -1234, "Banco Uno", False)
+    return replace(base, **rest)
+
+
+@pytest.fixture
+def book(tmp_path: Path) -> Path:
+    path = tmp_path / "Libro.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = SHEET
+    for row, (uid, amount) in enumerate([("h1", -10.5), ("h0", -1.0), ("h2", 99.99), ("h3", 1.0)], start=4):
+        for column, value in enumerate([datetime(2026, 1, row), "📦", "Viejo", "Otros", "Gasto" if amount < 0 else "Ingreso", amount, "NO", "▮", "mi nota", "Banco Uno", uid], start=1):
+            ws.cell(row, column, value)
+        ws.cell(row, 1).number_format = "dd/mm/yyyy"
+        ws.cell(row, 6).fill = openpyxl.styles.PatternFill("solid", fgColor="FF0000" if amount < 0 else "00FF00")
+    wb.create_sheet("Resumen")["A1"] = f"=SUM('{SHEET}'!$F$4:$F$5000)"
+    chart = openpyxl.chart.BarChart()
+    chart.add_data(openpyxl.chart.Reference(ws, min_col=6, min_row=4, max_row=5))
+    wb["Resumen"].add_chart(chart, "C3")
+    wb.save(path)
+    return path
+
+
+class FakeBridge:
+    def __init__(self, *changes: Change) -> None:
+        self.changes = changes
+
+    def pull(self, since: int) -> list[Change]:
+        return [c for c in self.changes if c.order > since]
+
+
+def run(path: Path, *changes: Change, since: int = 0) -> tuple[dict, Config]:
+    config = Config(str(path), SHEET, labels={"Inversión": "Inversión (X)"}, icons={"Inversión": "📈"}, since=since)
+    return sync_module.sync(config, FakeBridge(*changes)), config
+
+
+def rows(path: Path) -> list[tuple]:
+    sheet = openpyxl.load_workbook(path, data_only=True)[SHEET]
+    return [row for row in sheet.iter_rows(min_row=4, max_col=11, values_only=True) if row[10]]
+
+
+def total(path: Path) -> float:
+    return openpyxl.load_workbook(path, data_only=True)["Resumen"]["A1"].value
+
+
+def test_adds_updates_and_removes(book: Path) -> None:
+    done, config = run(book, change(), change("h1", 2, concept="Corregido", amount_minor=-2000), change("h2", 3, deleted=True))
+    assert done == {"added": 1, "updated": 1, "removed": 1}
+    assert config.since == 3
+    found = {row[10]: row for row in rows(book)}
+    assert set(found) == {"n1", "h1", "h0", "h3"}
+    assert found["n1"][:10] == (datetime(2026, 12, 13), "📈", "Tienda", "Inversión (X)", "Gasto", -12.34, "NO", "▮", None, "Banco Uno")
+    assert found["h1"][2] == "Corregido" and found["h1"][8] == "mi nota"
+    assert total(book) == pytest.approx(-32.34)  # -20 - 1 + 1 - 12.34
+
+
+@pytest.mark.parametrize("day", ["2026-03-29", "2026-07-01", "2026-10-25", "2026-12-31"])
+def test_dates_do_not_move(day: str) -> None:
+    assert openpyxl.utils.datetime.from_excel(sync_module.excel_day(day)) == datetime.fromisoformat(day)
+
+
+def test_running_twice_gives_the_same_sheet(book: Path) -> None:
+    run(book, change())
+    before = rows(book)
+    done, _ = run(book, change())
+    assert done["added"] == 0 and rows(book) == before
+
+
+def test_shop_name_is_never_a_formula(book: Path) -> None:
+    run(book, change(concept='=HYPERLINK("http://example.com")'))
+    sheet = openpyxl.load_workbook(book)[SHEET]
+    assert sheet["C8"].value == '=HYPERLINK("http://example.com")' and sheet["C8"].data_type != "f"
+
+
+def test_chart_and_formats_survive(book: Path) -> None:
+    run(book, change())
+    wb = openpyxl.load_workbook(book)
+    assert len(wb["Resumen"]._charts) == 1
+    assert wb[SHEET]["A8"].number_format == wb[SHEET]["A5"].number_format
+
+
+def test_each_row_gets_the_color_of_its_type(book: Path) -> None:
+    run(book, change("n1", 1), change("n2", 2, type="Ingreso", amount_minor=500), change("n3", 3), change("h1", 4, type="Ingreso", amount_minor=700))
+    sheet = openpyxl.load_workbook(book)[SHEET]
+    color = {sheet.cell(row, 11).value: sheet.cell(row, 6).fill.fgColor.rgb[-6:] for row in range(4, 11)}
+    assert color == {"h1": "00FF00", "h0": "FF0000", "h2": "00FF00", "h3": "00FF00", "n1": "FF0000", "n2": "00FF00", "n3": "FF0000"}
+    assert sheet["I4"].value == "mi nota"
+
+
+def test_no_changes_does_not_touch_the_file(book: Path) -> None:
+    before = book.stat().st_mtime_ns
+    run(book, change(), since=1)
+    assert book.stat().st_mtime_ns == before and not (book.parent / BACKUPS).exists()
+
+
+def test_open_workbook_is_left_for_later(book: Path) -> None:
+    (book.parent / "~$Libro.xlsx").touch()
+    before = book.read_bytes()
+    with pytest.raises(WorkbookBusy):
+        run(book, change())
+    assert book.read_bytes() == before
+
+
+def test_new_formula_error_discards_everything(book: Path) -> None:
+    before = book.read_bytes()
+    with pytest.raises(WorkbookDamaged), edit(book) as wb:
+        wb.Worksheets("Resumen").Range("B1").Formula = "=1/0"
+    assert book.read_bytes() == before
+    assert not list(book.parent.glob(".piggybank-*"))
+
+
+def test_failure_halfway_leaves_the_original(book: Path) -> None:
+    before = book.read_bytes()
+    with pytest.raises(RuntimeError), edit(book) as wb:
+        wb.Worksheets(SHEET).Range("F4").Value = 0
+        raise RuntimeError
+    assert book.read_bytes() == before
+
+
+def test_backup_is_made_and_only_ten_are_kept(book: Path) -> None:
+    original = book.read_bytes()
+    run(book, change())
+    assert [copy.read_bytes() for copy in (book.parent / BACKUPS).iterdir()] == [original]
+    for _ in range(12):
+        back_up(book)
+    assert len(list((book.parent / BACKUPS).iterdir())) == 10
+
+
+def test_pull_joins_pages_and_keeps_the_latest(monkeypatch: pytest.MonkeyPatch) -> None:
+    def row(uid: str, order: int, amount: int) -> dict:
+        return {"uid": uid, "order": order, "deleted": False, "date": "2026-12-13", "concept": "x", "category": "Otros",
+                "type": "Gasto", "amountMinor": amount, "account": "B", "internal": False}
+
+    pages = {0: {"ok": True, "more": True, "changes": [row("a", 1, 1), row("b", 2, 2)]}, 2: {"ok": True, "more": False, "changes": [row("a", 3, 9)]}}
+
+    class Response:
+        def __init__(self, body: dict) -> None:
+            self.body = body
+
+        def __enter__(self) -> "Response":
+            return self
+
+        def __exit__(self, *_: object) -> None: ...
+
+        def read(self) -> bytes:
+            return json.dumps(self.body).encode()
+
+    monkeypatch.setattr(bridge_module.urllib.request, "urlopen", lambda request, timeout: Response(pages[json.loads(request.data)["since"]]))
+    assert [(c.uid, c.amount_minor) for c in Bridge(URL, "s").pull(0)] == [("b", 2), ("a", 9)]
+
+
+@pytest.mark.parametrize("url", ["http://script.google.com/macros/s/a/exec", "https://evil.com/macros/s/a/exec", "file:///c:/x", ""])
+def test_other_addresses_are_refused(url: str) -> None:
+    with pytest.raises(BridgeError):
+        Bridge(url, "s")
+
+
+def test_secret_is_stored_encrypted(tmp_path: Path) -> None:
+    config = Config("x", "y")
+    config.set_secret("very-secret")
+    config.save(tmp_path / "c.json")
+    assert "very-secret" not in (tmp_path / "c.json").read_text(encoding="utf-8")
+    assert Config.load(tmp_path / "c.json").get_secret() == "very-secret"
