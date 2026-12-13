@@ -4,6 +4,7 @@ Personal finance tracker for Android that builds your ledger from bank and walle
 
 - **One payment, one entry.** A wallet notification and the bank one for the same purchase are merged. Two identical coffees stay as two. When in doubt it asks, and every merge can be undone.
 - **Categories that learn** from your corrections, monthly summary and budgets with alerts.
+- **Charts and calendar**: net per day, income against expenses and spending pace.
 - **Recurring payments** with a warning when an account will not have enough balance.
 - **True black theme**, fingerprint lock and self-updates from this repository.
 
