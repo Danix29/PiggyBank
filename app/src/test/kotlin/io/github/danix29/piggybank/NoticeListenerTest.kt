@@ -35,8 +35,9 @@ class NoticeListenerTest {
         listener = Robolectric.setupService(NoticeListener::class.java)
     }
 
-    private fun post(packageName: String, title: String, text: String, at: Long, id: Int = 1) {
+    private fun post(packageName: String, title: String, text: String, at: Long, id: Int = 1, flags: Int = 0) {
         val notification = Notification.Builder(app, "test").setContentTitle(title).setContentText(text).setWhen(at).build()
+        notification.flags = notification.flags or flags
         listener.onNotificationPosted(
             StatusBarNotification(packageName, packageName, id, null, 10_001, 0, 0, notification, Process.myUserHandle(), at),
         )
@@ -62,5 +63,32 @@ class NoticeListenerTest {
         assertEquals(1, dao.movements().size)
         assertTrue(dao.noticesByKey("whatsapp").isEmpty())
         assertEquals(-100, dao.movements().single().amountMinor)
+    }
+
+    @Test fun `group summaries and ongoing notices are dropped`() = runBlocking {
+        val at = System.currentTimeMillis()
+        val bank = Source.B100.packageName
+        post(bank, "b100", "Compra de 2.00 EUR en TIENDA", at, id = 1, flags = Notification.FLAG_GROUP_SUMMARY)
+        post(bank, "b100", "Compra de 3.00 EUR en TIENDA", at, id = 2, flags = Notification.FLAG_ONGOING_EVENT)
+        post(bank, "b100", "Compra de 1.00 EUR en TIENDA", at, id = 3)
+        waitUntil { dao.movements().isNotEmpty() }
+        assertEquals(listOf(-100L), dao.movements().map { it.amountMinor })
+    }
+
+    @Test fun `disabled apps are dropped without opening their content`() {
+        app.settings.change { it.copy(sources = setOf(Source.B100)) }
+        // Reading the extras of this notification fails, so the test only passes if nobody does.
+        val sealed = Notification().apply { extras = null }
+        listOf(Source.REVOLUT.packageName, "com.whatsapp").forEach { name ->
+            listener.onNotificationPosted(StatusBarNotification(name, name, 1, null, 10_001, 0, 0, sealed, Process.myUserHandle(), 1))
+        }
+    }
+
+    @Test fun `huge texts are cut before being stored`() = runBlocking {
+        post(Source.B100.packageName, "t".repeat(5_000), "Compra de 1.00 EUR en TIENDA " + "x".repeat(50_000), System.currentTimeMillis())
+        waitUntil { dao.movements().isNotEmpty() }
+        val notice = dao.notice(1)!!
+        assertEquals(300, notice.title.length)
+        assertEquals(1_000, notice.text.length)
     }
 }

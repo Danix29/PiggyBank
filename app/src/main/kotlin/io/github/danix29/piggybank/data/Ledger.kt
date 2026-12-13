@@ -297,7 +297,11 @@ class Ledger(
 
     suspend fun dismissNotice(id: Long) = dao.dismissNotice(id)
 
-    suspend fun purge(days: Long = 90) = dao.purgeNotices(now() - days * 86_400_000L)
+    suspend fun purge(days: Long = 90) {
+        val before = now() - days * 86_400_000L
+        dao.purgeNotices(before)
+        dao.purgeAlerts(before)
+    }
 }
 
 /** Current balance of every account whose starting point is known. */

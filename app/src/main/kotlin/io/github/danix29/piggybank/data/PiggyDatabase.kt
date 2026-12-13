@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Delete
+import androidx.room.ExperimentalRoomApi
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -15,6 +16,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Source
 import kotlinx.coroutines.flow.Flow
+import java.time.YearMonth
+import java.time.ZoneId
+import java.util.concurrent.TimeUnit
+
+data class AccountTotal(val accountId: String, val total: Long)
+
+data class CategoryTotal(val category: Category, val total: Long)
 
 @Dao
 interface PiggyDao {
@@ -51,6 +59,23 @@ interface PiggyDao {
     @Query("SELECT * FROM account") fun observeAccounts(): Flow<List<AccountEntity>>
     @Upsert suspend fun putAccount(account: AccountEntity)
 
+    /** Same rule as [balances], without loading the history. */
+    @Query(
+        """SELECT a.id AS accountId, a.openingMinor + COALESCE((
+               SELECT SUM(m.amountMinor) FROM movement m WHERE m.accountId = a.id AND m.at > a.openingAt
+               AND m.reviewOf IS NULL AND m.needsCheck = 0 AND m.currency = 'EUR' AND m.imported = 0), 0) AS total
+           FROM account a WHERE a.openingMinor IS NOT NULL""",
+    )
+    suspend fun accountTotals(): List<AccountTotal>
+
+    /** Same rule as the monthly summary: a card refund reduces what was spent. */
+    @Query(
+        """SELECT category, -SUM(amountMinor) AS total FROM movement WHERE at >= :from AND at < :until
+           AND reviewOf IS NULL AND needsCheck = 0 AND currency = 'EUR' AND transferId IS NULL AND category NOT IN (:internal)
+           AND (amountMinor < 0 OR (kind = 'CARD' AND amountMinor > 0)) GROUP BY category""",
+    )
+    suspend fun categoryTotals(from: Long, until: Long, internal: List<Category>): List<CategoryTotal>
+
     @Query("SELECT * FROM rule") suspend fun rules(): List<RuleEntity>
     @Upsert suspend fun putRule(rule: RuleEntity)
     @Query("SELECT * FROM alias") suspend fun aliases(): List<AliasEntity>
@@ -71,12 +96,22 @@ interface PiggyDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun addSentAlert(alert: SentAlertEntity): Long
 
+    @Query("DELETE FROM sent_alert WHERE at < :before") suspend fun purgeAlerts(before: Long)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM outbox)") suspend fun hasOutbox(): Boolean
     @Upsert suspend fun putOutbox(change: OutboxEntity)
     @Query("SELECT * FROM outbox ORDER BY changedAt LIMIT :limit") suspend fun outbox(limit: Int): List<OutboxEntity>
     @Query("SELECT COUNT(*) FROM outbox") fun observeOutboxSize(): Flow<Int>
     @Query("DELETE FROM outbox WHERE uid = :uid") suspend fun forgetOutbox(uid: String)
     /** Only clears what was sent: a newer change of the same movement stays queued. */
     @Query("DELETE FROM outbox WHERE uid = :uid AND changedAt = :changedAt") suspend fun clearOutbox(uid: String, changedAt: Long)
+}
+
+suspend fun PiggyDao.currentBalances(): Map<String, Long> = accountTotals().associate { it.accountId to it.total }
+
+suspend fun PiggyDao.monthSpending(month: YearMonth, zone: ZoneId): Map<Category, Long> {
+    fun start(m: YearMonth) = m.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    return categoryTotals(start(month), start(month.plusMonths(1)), Category.entries.filter { it.internal }).associate { it.category to it.total }
 }
 
 @Database(
@@ -101,7 +136,11 @@ abstract class PiggyDatabase : RoomDatabase() {
     }
 
     companion object {
-        fun open(context: Context): PiggyDatabase =
-            Room.databaseBuilder(context, PiggyDatabase::class.java, "piggybank.db").addCallback(DefaultAccounts).build()
+        fun open(context: Context): PiggyDatabase = build(context, "piggybank.db", 2, TimeUnit.MINUTES)
+
+        /** SQLite frees its caches when nobody uses it and reopens by itself with the next notice. */
+        @OptIn(ExperimentalRoomApi::class)
+        fun build(context: Context, name: String, idle: Long, unit: TimeUnit): PiggyDatabase =
+            Room.databaseBuilder(context, PiggyDatabase::class.java, name).addCallback(DefaultAccounts).setAutoCloseTimeout(idle, unit).build()
     }
 }

@@ -14,19 +14,15 @@ import io.github.danix29.piggybank.Settings
 import io.github.danix29.piggybank.capture.NoticeListener
 import io.github.danix29.piggybank.data.PiggyDatabase
 import io.github.danix29.piggybank.data.SentAlertEntity
+import io.github.danix29.piggybank.data.currentBalances
+import io.github.danix29.piggybank.data.monthSpending
 import io.github.danix29.piggybank.sync.BridgeStore
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 
 class Alerts(private val context: Context, private val db: PiggyDatabase, private val settings: Settings) {
     private val manager = context.getSystemService(NotificationManager::class.java)
-
-    fun createChannels() = manager.createNotificationChannels(
-        listOf(
-            NotificationChannel(MONEY, "Saldo y presupuestos", NotificationManager.IMPORTANCE_HIGH),
-            NotificationChannel(SYSTEM, "Funcionamiento de la app", NotificationManager.IMPORTANCE_DEFAULT),
-        ),
-    )
 
     fun canNotify(): Boolean = manager.areNotificationsEnabled() &&
         (android.os.Build.VERSION.SDK_INT < 33 ||
@@ -36,9 +32,14 @@ class Alerts(private val context: Context, private val db: PiggyDatabase, privat
     suspend fun check(today: LocalDate = LocalDate.now()) {
         if (!canNotify()) return
         val dao = db.dao()
+        val budgets = dao.budgets()
+        val recurring = dao.recurring()
+        if (budgets.isEmpty() && recurring.isEmpty()) return
         planAlerts(
-            dao.accounts(), dao.movements(), dao.budgets(), dao.recurring(), today,
-            settings.preferences.value.alertDays, ZoneId.systemDefault(),
+            accounts = if (recurring.isEmpty()) emptyList() else dao.accounts(),
+            balances = if (recurring.isEmpty()) emptyMap() else dao.currentBalances(),
+            spent = if (budgets.isEmpty()) emptyMap() else dao.monthSpending(YearMonth.from(today), ZoneId.systemDefault()),
+            budgets, recurring, today, settings.preferences.value.alertDays,
         ).forEach { alert ->
             val isNew = dao.addSentAlert(SentAlertEntity(alert.key, System.currentTimeMillis())) != -1L
             if (isNew) show(MONEY, alert.key, alert.title, alert.text)
@@ -74,6 +75,14 @@ class Alerts(private val context: Context, private val db: PiggyDatabase, privat
     }
 
     companion object {
+        /** Needs neither the database nor the settings, because it runs every time the process starts. */
+        fun createChannels(context: Context) = context.getSystemService(NotificationManager::class.java).createNotificationChannels(
+            listOf(
+                NotificationChannel(MONEY, "Saldo y presupuestos", NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(SYSTEM, "Funcionamiento de la app", NotificationManager.IMPORTANCE_DEFAULT),
+            ),
+        )
+
         const val MONEY = "money"
         const val SYSTEM = "system"
         private const val TWO_DAYS = 2 * 86_400_000L
