@@ -260,9 +260,11 @@ fun ImportCard() {
     var file by remember { mutableStateOf<ImportFile?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var working by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    var resumed by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) { resumed++; onPauseOrDispose { } }
+    LaunchedEffect(resumed) {
         withContext(Dispatchers.IO) {
-            if (!app.importFile.exists()) return@withContext
+            if (file != null || working || !app.importFile.exists()) return@withContext
             file = ImportFile.parse(app.importFile.readText())
             if (file == null) message = "El archivo preparado en el PC no es válido."
         }

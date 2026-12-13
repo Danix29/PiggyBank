@@ -35,7 +35,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) piggy.updater.check(installNow = false)
         setContent {
             val preferences by piggy.settings.preferences.collectAsStateWithLifecycle()
             val dark = preferences.theme.isDark()
@@ -61,6 +60,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        // Here and not in onCreate: an app kept in memory is reopened without being created again.
+        piggy.updater.checkOnOpen()
         if (leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > LOCK_AFTER) unlocked = false
         if (piggy.settings.preferences.value.lock && !unlocked) unlock()
     }

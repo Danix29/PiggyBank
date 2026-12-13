@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import android.util.Log
 import io.github.danix29.piggybank.BuildConfig
 import io.github.danix29.piggybank.TAG
@@ -30,8 +31,14 @@ sealed interface UpdateState {
     data class Failed(val message: String) : UpdateState
 }
 
+private const val CHECK_PAUSE = 60_000L
+
+/** The short pause covers the fingerprint prompt and quick jumps between apps. */
+fun isCheckDue(last: Long?, now: Long): Boolean = last == null || now - last >= CHECK_PAUSE
+
 class Updater(private val context: Context, private val scope: CoroutineScope) {
     private val mutex = Mutex()
+    private var lastCheck: Long? = null
     private val mutable = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = mutable.asStateFlow()
     private val apk get() = File(context.cacheDir, "update.apk")
@@ -54,6 +61,14 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
                 mutex.unlock()
             }
         }
+    }
+
+    /** Every time the app is opened, except when it has just been looked up. */
+    fun checkOnOpen() {
+        val now = SystemClock.elapsedRealtime()
+        if (!isCheckDue(lastCheck, now)) return
+        lastCheck = now
+        check(installNow = false)
     }
 
     fun installIfReady() {
