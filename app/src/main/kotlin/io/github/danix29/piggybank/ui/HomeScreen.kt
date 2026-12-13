@@ -47,6 +47,7 @@ fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> U
             Muted("${formatMoney(kotlin.math.abs(change))} ${if (change > 0) "más" else "menos"} de gasto que el mes anterior")
         }
 
+        ImportCard()
         SetupCard()
 
         if (state.reviews.isNotEmpty()) {

@@ -19,7 +19,7 @@ object NoticeParser {
     )
 
     private val balanceBefore = Regex("""(?:saldo|disponible|limite)[^\d]{0,20}$""")
-    private val last4 = Regex("""(?:[*•·]+|x{2,}|terminada en|acabada en|tarjeta)\s*[*•·]*\s?(\d{4})\b""", RegexOption.IGNORE_CASE)
+    private val last4 = Regex("""(?:[*•·]+|x{2,}|terminada en|acabada en|tarjeta)\s*[*•·]*\s?\d{0,4}(\d{4})\b""", RegexOption.IGNORE_CASE)
     private val genericTitle = Regex(
         """wallet|google pay|samsung pay|b100|santander|revolut|trade republic|myinvestor|bizum|""" +
             """\bcompra\b|\bpago\b|notificacion|\baviso\b|movimiento|transferencia|tarjeta""",

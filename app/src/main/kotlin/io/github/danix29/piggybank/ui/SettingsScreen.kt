@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings as SystemSettings
+import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +30,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,7 +59,13 @@ import io.github.danix29.piggybank.data.NoticeStatus
 import io.github.danix29.piggybank.formatMoney
 import io.github.danix29.piggybank.parseTypedAmount
 import io.github.danix29.piggybank.piggy
+import io.github.danix29.piggybank.sync.ImportFile
+import io.github.danix29.piggybank.sync.Importer
+import io.github.danix29.piggybank.sync.SyncWorker
 import io.github.danix29.piggybank.update.UpdateState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private fun Context.open(intent: Intent) = runCatching { startActivity(intent) }
@@ -159,6 +167,7 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act) {
                 "Los que ignoré o no supe leer", onClick = { showUnread = true },
             )
         }
+        SyncSection()
         UpdateSection()
         Text(
             BuildConfig.VERSION_NAME, Modifier.align(Alignment.End).padding(top = 32.dp),
@@ -224,6 +233,61 @@ private fun UpdateSection() {
         Muted(message, Modifier.padding(bottom = 10.dp))
         SecondaryButton(if (update is UpdateState.Ready) "Instalar ahora" else "Buscar actualización", enabled = !busy) {
             updater.check(installNow = true)
+        }
+    }
+}
+
+@Composable
+private fun SyncSection() {
+    val context = LocalContext.current
+    val app = context.piggy
+    val waiting by app.database.dao().observeOutboxSize().collectAsStateWithLifecycle(0)
+    Section("Sincronización") {
+        if (!app.bridge.isPaired) {
+            Muted("Sin conectar. Se configura desde el PC con el móvil por USB.")
+            return@Section
+        }
+        val last = DateUtils.getRelativeTimeSpanString(app.bridge.lastSuccess).toString().lowercase()
+        Muted(if (waiting == 0) "Todo enviado a tu hoja de Google." else "$waiting pendientes. Último envío: $last.", Modifier.padding(bottom = 10.dp))
+        SecondaryButton("Sincronizar ahora", enabled = waiting > 0) { SyncWorker.request(context, now = true) }
+    }
+}
+
+/** Appears when the PC has left a file in the private folder of the app. */
+@Composable
+fun ImportCard() {
+    val app = LocalContext.current.piggy
+    var file by remember { mutableStateOf<ImportFile?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var working by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            if (!app.importFile.exists()) return@withContext
+            file = ImportFile.parse(app.importFile.readText())
+            if (file == null) message = "El archivo preparado en el PC no es válido."
+        }
+    }
+    val ready = file
+    if (ready == null && message == null) return
+    Section("Datos del PC") {
+        Panel(highlight = ready != null) {
+            Text(message ?: "Importar ${ready!!.movements.size} movimientos", fontWeight = FontWeight.Medium)
+            if (ready == null) return@Panel
+            Muted(if (ready.bridge == null) "Incluye tu historial, categorías y saldos." else "Incluye tu historial, categorías, saldos y la conexión con tu hoja.")
+            Button(enabled = !working, onClick = {
+                working = true
+                app.scope.launch {
+                    val added = runCatching { Importer(app.database, app.ledger).run(ready) }.getOrNull()
+                    if (added != null) {
+                        ready.bridge?.let(app.bridge::save)
+                        app.importFile.delete()
+                        SyncWorker.request(app, now = true)
+                        file = null
+                    }
+                    message = if (added == null) "No se ha podido importar. No se ha cambiado nada." else "Importado: $added movimientos nuevos."
+                    working = false
+                }
+            }) { Text(if (working) "Importando…" else "Importar") }
         }
     }
 }

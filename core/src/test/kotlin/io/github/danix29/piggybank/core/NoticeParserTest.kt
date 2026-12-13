@@ -39,6 +39,9 @@ class NoticeParserTest {
         assertTrue(m.confident)
     }
 
+    @Test fun `longer card endings keep only the last four digits`() =
+        assertEquals("5678", movement(Source.SANTANDER, "Compra de 3,00 € en TIENDA, Tarj. :*345678").cardLast4)
+
     @Test fun `balance after the purchase is not the amount`() =
         assertEquals(Money(-1000), movement(Source.SANTANDER, "Compra 10,00 € en TIENDA. Saldo 90,00 €").amount)
 
