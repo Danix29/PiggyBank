@@ -56,7 +56,6 @@ import io.github.danix29.piggybank.capture.NoticeListener
 import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.data.AccountEntity
 import io.github.danix29.piggybank.data.NoticeStatus
-import io.github.danix29.piggybank.formatMoney
 import io.github.danix29.piggybank.parseTypedAmount
 import io.github.danix29.piggybank.piggy
 import io.github.danix29.piggybank.sync.ImportFile
@@ -142,9 +141,7 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act) {
             }
         }
         Section("Cuentas y saldos") {
-            state.accounts.forEach {
-                Line(it.label, value = state.balances[it.id]?.let(::formatMoney) ?: "Poner saldo", onClick = { account = it })
-            }
+            AccountGroups(groupAccounts(state.accounts, state.balances), state.balances, missing = "Poner saldo") { account = it }
         }
         Section("Alertas de saldo") {
             val days = preferences.alertDays

@@ -136,16 +136,19 @@ fun MovementRow(movement: MovementEntity, state: UiState, showDate: Boolean = fa
         Column(Modifier.weight(1f)) {
             Text(movement.concept.ifEmpty { "Sin concepto" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val details = listOfNotNull(
-                if (showDate) movement.date(state.zone).short() else null,
                 state.accountLabel(movement.accountId),
+                if (showDate) movement.date(state.zone).short() else null,
                 if (movement.transferId != null) "Traspaso" else movement.category.label,
                 if (movement.pending) "Por revisar" else null,
             )
-            Text(
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (movement.accountId != null) BankDot(bankOf(movement.accountId))
+                Text(
                 details.joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (movement.pending) LocalMoneyColors.current.warning else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+                )
+            }
         }
         Text(
             (if (positive) "+" else "") + formatMoney(movement.amountMinor, movement.currency),

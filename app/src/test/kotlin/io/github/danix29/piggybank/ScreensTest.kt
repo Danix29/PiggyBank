@@ -59,8 +59,11 @@ class ScreensTest {
             movement(4, -1_250, "Hostelería Norte", Category.FOOD).copy(reviewOf = 3, reviewReason = Reason.DIFFERENT_MERCHANT),
         ),
         sources = mapOf(1L to setOf(Source.B100, Source.GOOGLE_WALLET), 3L to setOf(Source.GOOGLE_WALLET), 4L to setOf(Source.B100)),
-        accounts = listOf(AccountEntity("b100", "B100", 10_000), AccountEntity("santander", "Santander")),
-        balances = mapOf("b100" to 2_500),
+        accounts = listOf(
+            AccountEntity("b100", "B100"), AccountEntity("b100_save", "Save B100"), AccountEntity("santander", "Santander"), AccountEntity("revolut", "Revolut"),
+            AccountEntity("myinvestor", "MyInvestor"), AccountEntity("myinvestor_red", "MyInvestor Red"), AccountEntity("cash", "Efectivo"), AccountEntity("loan", "Préstamo"),
+        ),
+        balances = mapOf("b100" to 2_500, "b100_save" to 90_000, "santander" to 120_000, "myinvestor" to 2, "myinvestor_red" to 250_000, "cash" to 30_000, "loan" to 60_000),
         budgets = mapOf(Category.GROCERIES to 25_000, Category.FOOD to 1_000),
         recurring = listOf(RecurringEntity(1, "Gimnasio Ejemplo", 3_000, "b100", Category.OTHER, Frequency.MONTHLY, soon.dayOfMonth, soon.toEpochDay())),
         shortfalls = listOf(Shortfall(1, "b100", soon, 500)),
@@ -82,7 +85,7 @@ class ScreensTest {
         show(dark = true)
         val home = shoot("home-dark")
         compose.onNodeWithText("Ingresos").performScrollTo().performClick()
-        compose.onNodeWithText("Saldos").performScrollTo()
+        compose.onNodeWithText("Préstamo").performScrollTo()
         shoot("home-income-dark")
         assertEquals(0xFF000000.toInt(), home.getPixel(4, home.height / 2))
         assertEquals(0xFF000000.toInt(), home.getPixel(4, home.height - 4))
@@ -104,6 +107,8 @@ class ScreensTest {
         shoot("planning-dark")
         compose.onNodeWithText("Ajustes").performClick()
         shoot("settings-dark")
+        compose.onNodeWithText("Alertas de saldo").performScrollTo()
+        shoot("settings-accounts-dark")
         compose.onNodeWithText(BuildConfig.VERSION_NAME).performScrollTo()
         shoot("settings-end-dark")
     }
@@ -111,6 +116,8 @@ class ScreensTest {
     @Test fun `light theme renders`() {
         show(dark = false)
         shoot("home-light")
+        compose.onNodeWithText("Préstamo").performScrollTo()
+        shoot("home-accounts-light")
         compose.onNodeWithText("Análisis").performClick()
         shoot("analysis-light")
     }
