@@ -2,12 +2,15 @@ package io.github.danix29.piggybank.sync
 
 import androidx.room.withTransaction
 import io.github.danix29.piggybank.core.Category
+import io.github.danix29.piggybank.core.Frequency
 import io.github.danix29.piggybank.core.Kind
+import io.github.danix29.piggybank.core.isSameShop
 import io.github.danix29.piggybank.core.merchantKey
 import io.github.danix29.piggybank.data.AccountEntity
 import io.github.danix29.piggybank.data.Ledger
 import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.data.PiggyDatabase
+import io.github.danix29.piggybank.data.RecurringEntity
 import io.github.danix29.piggybank.data.RuleEntity
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -31,13 +34,24 @@ data class ImportedMovement(
 data class ImportedAccount(val id: String, val label: String, val openingMinor: Long, val openingAt: Long)
 
 @Serializable
+data class ImportedRecurring(
+    val name: String,
+    val amountMinor: Long,
+    val accountId: String,
+    val category: String,
+    val frequency: Frequency,
+    val nextDue: String,
+)
+
+@Serializable
 data class BridgeAddress(val url: String, val secret: String)
 
 /** Prepared on the PC and copied to the private folder of the app over USB. */
 @Serializable
 data class ImportFile(
     val version: Int,
-    val movements: List<ImportedMovement>,
+    val movements: List<ImportedMovement> = emptyList(),
+    val recurring: List<ImportedRecurring> = emptyList(),
     val accounts: List<ImportedAccount> = emptyList(),
     val bridge: BridgeAddress? = null,
 ) {
@@ -50,6 +64,8 @@ data class ImportFile(
             json.decodeFromString<ImportFile>(text).also { file ->
                 require(file.version == 1)
                 file.movements.forEach { LocalDate.parse(it.date); requireNotNull(categoryOf(it.category)) }
+                file.recurring.forEach { LocalDate.parse(it.nextDue); requireNotNull(categoryOf(it.category)); require(it.amountMinor > 0) }
+                require(file.movements.isNotEmpty() || file.recurring.isNotEmpty() || file.accounts.isNotEmpty() || file.bridge != null)
                 require(file.bridge == null || isBridgeUrl(file.bridge.url))
             }
         }.getOrNull()
@@ -66,6 +82,7 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
         val added = db.withTransaction {
             file.accounts.forEach { dao.putAccount(AccountEntity(it.id, it.label, it.openingMinor, it.openingAt)) }
             learn(file.movements)
+            addRecurring(file.recurring)
             addMovements(file.movements)
         }
         ledger.changed()
@@ -92,6 +109,20 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
             }
         }
         return added
+    }
+
+    /** Payments the user already has stay as they are. */
+    private suspend fun addRecurring(incoming: List<ImportedRecurring>) {
+        val present = dao.recurring().toMutableList()
+        incoming.filter { item -> present.none { it.accountId == item.accountId && isSameShop(it.name, item.name) } }.forEach { item ->
+            val due = LocalDate.parse(item.nextDue)
+            dao.putRecurring(
+                RecurringEntity(
+                    name = item.name, amountMinor = item.amountMinor, accountId = item.accountId, category = categoryOf(item.category)!!,
+                    frequency = item.frequency, anchorDay = due.dayOfMonth, nextDueDay = due.toEpochDay(),
+                ),
+            )
+        }
     }
 
     private fun ImportedMovement.toEntity(day: LocalDate) = MovementEntity(
