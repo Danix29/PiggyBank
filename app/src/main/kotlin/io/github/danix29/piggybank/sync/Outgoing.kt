@@ -1,8 +1,9 @@
 package io.github.danix29.piggybank.sync
 
+import androidx.room.withTransaction
 import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.data.OutboxEntity
-import io.github.danix29.piggybank.data.PiggyDao
+import io.github.danix29.piggybank.data.PiggyDatabase
 import kotlinx.serialization.Serializable
 import java.time.ZoneId
 
@@ -28,13 +29,15 @@ private const val MAX_TEXT = 300
  * Sends the queue in batches and clears each one only after [send] returns.
  * A movement changed meanwhile keeps its newer entry, so it goes out again.
  */
-suspend fun sendPending(dao: PiggyDao, zone: ZoneId, send: suspend (List<Change>) -> Unit): Boolean {
+suspend fun sendPending(db: PiggyDatabase, zone: ZoneId, send: suspend (List<Change>) -> Unit): Boolean {
+    val dao = db.dao()
     val accounts = dao.accounts().associate { it.id to it.label }
     while (true) {
         val batch = dao.outbox(BATCH)
         if (batch.isEmpty()) return true
-        send(batch.map { it.toChange(dao.movementByUid(it.uid), accounts, zone) })
-        batch.forEach { dao.clearOutbox(it.uid, it.changedAt) }
+        val movements = dao.movementsByUid(batch.map { it.uid }).associateBy { it.uid }
+        send(batch.map { it.toChange(movements[it.uid], accounts, zone) })
+        db.withTransaction { batch.forEach { dao.clearOutbox(it.uid, it.changedAt) } }
     }
 }
 

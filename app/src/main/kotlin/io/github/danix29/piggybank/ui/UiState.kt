@@ -21,6 +21,9 @@ import io.github.danix29.piggybank.data.balances
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import java.time.LocalDate
 import java.time.YearMonth
@@ -41,7 +44,8 @@ data class UiState(
     val reviews: List<MovementEntity> = movements.filter { it.pending }
     private val byId = movements.associateBy { it.id }
     fun movement(id: Long?): MovementEntity? = byId[id]
-    fun accountLabel(id: String?): String? = accounts.find { it.id == id }?.label
+    private val accountLabels = accounts.associate { it.id to it.label }
+    fun accountLabel(id: String?): String? = accountLabels[id]
     fun summary(month: YearMonth): MonthSummary = summarize(movements.map { it.line(zone) }, month)
 
     /** Same movements that [summary] counts on each side: a refund belongs to the expenses. */
@@ -61,25 +65,52 @@ data class Origin(val name: String, val total: Long, val movements: List<Movemen
 private class Ledgered(val movements: List<MovementEntity>, val sources: Map<Long, Set<Source>>, val accounts: List<AccountEntity>)
 private class Planned(val budgets: Map<Category, Long>, val recurring: List<RecurringEntity>, val dismissed: List<DismissedSuggestionEntity>)
 
-fun observeUi(dao: PiggyDao, zone: ZoneId = ZoneId.systemDefault(), daysAhead: Int = 7): Flow<UiState> {
-    val ledger = combine(dao.observeMovements(), dao.observeParts(), dao.observeAccounts()) { movements, parts, accounts ->
+/** Repeats the last result while it receives the very same objects. */
+private class Memo<T> {
+    private var inputs: List<Any>? = null
+    private var result: T? = null
+
+    fun of(vararg current: Any, compute: () -> T): T {
+        val same = inputs?.let { old -> old.size == current.size && old.indices.all { old[it] === current[it] } } ?: false
+        if (!same) {
+            result = compute()
+            inputs = current.toList()
+        }
+        @Suppress("UNCHECKED_CAST")
+        return result as T
+    }
+}
+
+/** Each table is read once and, thanks to distinctUntilChanged, keeps the same list until its content changes. */
+fun observeUi(dao: PiggyDao, zone: ZoneId = ZoneId.systemDefault(), daysAhead: Int = 7): Flow<UiState> = flow {
+    val ledger = combine(
+        dao.observeMovements().distinctUntilChanged(), dao.observePartSources().distinctUntilChanged(), dao.observeAccounts().distinctUntilChanged(),
+    ) { movements, parts, accounts ->
         Ledgered(movements, parts.groupBy({ it.movementId }, { it.source }).mapValues { it.value.toSet() }, accounts)
     }
-    val plan = combine(dao.observeBudgets(), dao.observeRecurring(), dao.observeDismissed()) { budgets, recurring, dismissed ->
-        Planned(budgets.associate { it.category to it.limitMinor }, recurring, dismissed)
-    }
-    return combine(ledger, plan, dao.observeUnread()) { l, p, unread ->
-        val today = LocalDate.now(zone)
-        val balances = balances(l.accounts, l.movements)
-        val payments = p.recurring.map { it.toCore() }
-        val history = l.movements.filter { !it.pending && it.accountId != null && it.kind != Kind.BIZUM && it.transferId == null }
-            .map { HistoryCharge(it.concept, it.amountMinor, it.accountId!!, it.date(zone)) }
-        UiState(
-            movements = l.movements, sources = l.sources, accounts = l.accounts, balances = balances,
-            budgets = p.budgets, recurring = p.recurring, unread = unread, zone = zone,
-            shortfalls = shortfalls(balances, payments, today, daysAhead),
-            suggestions = suggest(history, payments, today)
-                .filter { s -> p.dismissed.none { it.accountId == s.accountId && it.merchantKey == merchantKey(s.name) } },
-        )
-    }.flowOn(Dispatchers.Default)
+    val plan = combine(
+        dao.observeBudgets().distinctUntilChanged(), dao.observeRecurring().distinctUntilChanged(), dao.observeDismissed().distinctUntilChanged(),
+    ) { budgets, recurring, dismissed -> Planned(budgets.associate { it.category to it.limitMinor }, recurring, dismissed) }
+
+    val balanceMemo = Memo<Map<String, Long>>()
+    val suggestionMemo = Memo<List<Suggestion>>()
+    emitAll(
+        combine(ledger, plan, dao.observeUnread().distinctUntilChanged()) { l, p, unread ->
+            val today = LocalDate.now(zone)
+            val balances = balanceMemo.of(l.accounts, l.movements) { balances(l.accounts, l.movements) }
+            UiState(
+                movements = l.movements, sources = l.sources, accounts = l.accounts, balances = balances,
+                budgets = p.budgets, recurring = p.recurring, unread = unread, zone = zone,
+                shortfalls = shortfalls(balances, p.recurring.map { it.toCore() }, today, daysAhead),
+                suggestions = suggestionMemo.of(l.movements, p.recurring, p.dismissed) { suggestions(l.movements, p, today, zone) },
+            )
+        },
+    )
+}.flowOn(Dispatchers.Default)
+
+private fun suggestions(movements: List<MovementEntity>, plan: Planned, today: LocalDate, zone: ZoneId): List<Suggestion> {
+    val history = movements.filter { it.amountMinor < 0 && !it.pending && it.accountId != null && it.kind != Kind.BIZUM && it.transferId == null }
+        .map { HistoryCharge(it.concept, it.amountMinor, it.accountId!!, it.date(zone)) }
+    val dismissed = plan.dismissed.map { it.accountId to it.merchantKey }.toSet()
+    return suggest(history, plan.recurring.map { it.toCore() }, today).filter { (it.accountId to merchantKey(it.name)) !in dismissed }
 }

@@ -9,13 +9,25 @@ import java.util.Locale
 val SPANISH: Locale = Locale.forLanguageTag("es-ES")
 private val shortDay = DateTimeFormatter.ofPattern("d MMM", SPANISH)
 
-fun formatMoney(minor: Long, currency: String = "EUR"): String {
-    val unit = runCatching { Currency.getInstance(currency) }.getOrNull() ?: return "$minor $currency"
-    return NumberFormat.getCurrencyInstance(SPANISH).apply {
+private class MoneyFormat(val format: NumberFormat, val decimals: Int)
+
+/** NumberFormat is expensive to create and not thread-safe, so each thread keeps its own. */
+private val formats = ThreadLocal.withInitial { HashMap<String, MoneyFormat>() }
+
+private fun moneyFormat(currency: String): MoneyFormat? = formats.get()!!.getOrPut(currency) {
+    val unit = runCatching { Currency.getInstance(currency) }.getOrNull() ?: return null
+    val decimals = unit.defaultFractionDigits.coerceAtLeast(0)
+    val format = NumberFormat.getCurrencyInstance(SPANISH).apply {
         this.currency = unit
-        minimumFractionDigits = unit.defaultFractionDigits
-        maximumFractionDigits = unit.defaultFractionDigits
-    }.format(minor.toBigDecimal().movePointLeft(unit.defaultFractionDigits))
+        minimumFractionDigits = decimals
+        maximumFractionDigits = decimals
+    }
+    MoneyFormat(format, decimals)
+}
+
+fun formatMoney(minor: Long, currency: String = "EUR"): String {
+    val money = moneyFormat(currency) ?: return "$minor $currency"
+    return money.format.format(minor.toBigDecimal().movePointLeft(money.decimals))
 }
 
 fun LocalDate.short(): String = format(shortDay)

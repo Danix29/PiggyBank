@@ -83,6 +83,10 @@ data class ImportFile(
 
 private fun categoryOf(label: String) = Category.entries.find { it.label == label }
 
+private class Captured(val movement: MovementEntity, val day: LocalDate) {
+    fun daysTo(other: LocalDate) = abs(ChronoUnit.DAYS.between(day, other))
+}
+
 private val generic = setOf(Category.OTHER, Category.BIZUM, Category.TRANSFER)
 
 class Importer(private val db: PiggyDatabase, private val ledger: Ledger, private val zone: ZoneId = ZoneId.systemDefault()) {
@@ -104,23 +108,22 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
     private suspend fun addMovements(incoming: List<ImportedMovement>): Int {
         val present = dao.movements()
         val known = present.mapTo(mutableSetOf()) { it.uid }
-        val captured = present.filterTo(mutableListOf()) { !it.imported && !it.pending }
-        var added = 0
+        val captured = present.filter { !it.imported && !it.pending }.mapTo(mutableListOf()) { Captured(it, it.date(zone)) }
+        val new = mutableListOf<MovementEntity>()
         incoming.filter { it.uid !in known }.forEach { item ->
             val day = LocalDate.parse(item.date)
             val twin = captured.filter {
-                it.accountId == item.accountId && it.amountMinor == item.amountMinor &&
-                    abs(ChronoUnit.DAYS.between(it.date(zone), day)) <= 3
-            }.minByOrNull { abs(ChronoUnit.DAYS.between(it.date(zone), day)) }
+                it.movement.accountId == item.accountId && it.movement.amountMinor == item.amountMinor && it.daysTo(day) <= 3
+            }.minByOrNull { it.daysTo(day) }
             if (twin != null) {
                 captured -= twin
-                ledger.adopt(twin.id, item.uid)
+                ledger.adopt(twin.movement.id, item.uid)
             } else {
-                dao.addMovement(item.toEntity(day))
-                added++
+                new += item.toEntity(day)
             }
         }
-        return added
+        dao.addMovements(new)
+        return new.size
     }
 
     /** Payments the user already has stay as they are. */
@@ -144,10 +147,12 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
     )
 
     /** The workbook already has them, so nothing is queued for synchronization. */
-    private suspend fun replaceCategories(incoming: List<ImportedMovement>) = incoming.forEach { item ->
-        val movement = dao.movementByUid(item.uid) ?: return@forEach
-        val category = categoryOf(item.category)!!
-        if (movement.category != category && movement.transferId == null) dao.updateMovement(movement.copy(category = category, categoryByUser = true))
+    private suspend fun replaceCategories(incoming: List<ImportedMovement>) {
+        val reviewed = incoming.associate { it.uid to categoryOf(it.category)!! }
+        dao.updateMovements(
+            dao.movements().filter { it.transferId == null && reviewed[it.uid].let { new -> new != null && new != it.category } }
+                .map { it.copy(category = reviewed.getValue(it.uid), categoryByUser = true) },
+        )
     }
 
     /** The generic categories teach nothing: they usually mean that it was never classified. */

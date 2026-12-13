@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,7 +48,7 @@ fun Root(state: UiState, preferences: Preferences) {
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
-    val act: Act = { block -> app.scope.launch { app.ledger.block() } }
+    val act: Act = remember(app) { { block -> app.scope.launch { app.ledger.block() } } }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,

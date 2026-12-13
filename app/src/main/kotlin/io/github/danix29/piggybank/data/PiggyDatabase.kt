@@ -20,6 +20,8 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
+data class PartSource(val movementId: Long, val source: Source)
+
 data class AccountTotal(val accountId: String, val total: Long)
 
 data class CategoryTotal(val category: Category, val total: Long)
@@ -38,10 +40,12 @@ interface PiggyDao {
     @Query("DELETE FROM notice WHERE status IN ('DONE', 'IGNORED') AND originAt < :before") suspend fun purgeNotices(before: Long)
 
     @Insert suspend fun addMovement(movement: MovementEntity): Long
+    @Insert suspend fun addMovements(movements: List<MovementEntity>)
     @Update suspend fun updateMovement(movement: MovementEntity)
+    @Update suspend fun updateMovements(movements: List<MovementEntity>)
     @Delete suspend fun deleteMovement(movement: MovementEntity)
     @Query("SELECT * FROM movement WHERE id = :id") suspend fun movement(id: Long): MovementEntity?
-    @Query("SELECT * FROM movement WHERE uid = :uid") suspend fun movementByUid(uid: String): MovementEntity?
+    @Query("SELECT * FROM movement WHERE uid IN (:uids)") suspend fun movementsByUid(uids: List<String>): List<MovementEntity>
     @Query("SELECT * FROM movement WHERE at BETWEEN :from AND :to AND reviewOf IS NULL AND imported = 0")
     suspend fun matchable(from: Long, to: Long): List<MovementEntity>
     @Query("SELECT * FROM movement WHERE reviewOf = :id") suspend fun reviewsOf(id: Long): List<MovementEntity>
@@ -52,7 +56,7 @@ interface PiggyDao {
     @Update suspend fun updatePart(part: PartEntity)
     @Query("SELECT * FROM part WHERE movementId = :id ORDER BY at, id") suspend fun parts(id: Long): List<PartEntity>
     @Query("SELECT * FROM part WHERE movementId IN (:ids)") suspend fun partsOf(ids: List<Long>): List<PartEntity>
-    @Query("SELECT * FROM part") fun observeParts(): Flow<List<PartEntity>>
+    @Query("SELECT movementId, source FROM part") fun observePartSources(): Flow<List<PartSource>>
     @Query("DELETE FROM part WHERE movementId = :id") suspend fun deleteParts(id: Long)
 
     @Query("SELECT * FROM account") suspend fun accounts(): List<AccountEntity>

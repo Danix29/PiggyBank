@@ -52,4 +52,10 @@ class TrendsTest {
         assertEquals(500_00, niceCeiling(400_00))
         assertTrue(niceCeiling(0) > 0)
     }
+
+    @Test(timeout = 2_000) fun `scale of an absurd amount ends and never falls below it`() {
+        listOf(Long.MAX_VALUE, Long.MAX_VALUE - 1, Long.MAX_VALUE / 2, Long.MAX_VALUE / 10 + 1, 5_000_000_000_000_000_001).forEach {
+            assertTrue("$it", niceCeiling(it) >= it)
+        }
+    }
 }

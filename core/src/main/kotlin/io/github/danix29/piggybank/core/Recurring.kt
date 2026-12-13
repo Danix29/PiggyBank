@@ -77,8 +77,7 @@ private const val STALE_DAYS = 10L
 
 /** Looks at the last three charges of each shop and account. */
 fun suggest(history: List<HistoryCharge>, existing: List<Recurring>, today: LocalDate): List<Suggestion> =
-    history.filter { it.amountMinor < 0 && merchantKey(it.concept).isNotEmpty() }
-        .groupBy { it.accountId to merchantKey(it.concept) }
+    history.filter { it.amountMinor < 0 }.groupBy { it.accountId to merchantKey(it.concept) }.filterKeys { (_, shop) -> shop.isNotEmpty() }
         .mapNotNull { (_, charges) -> suggestion(charges.sortedBy { it.date }.takeLast(MIN_CHARGES), today) }
         .filter { s -> existing.none { it.accountId == s.accountId && likeness(it.name, s.name) == Likeness.SAME } }
 

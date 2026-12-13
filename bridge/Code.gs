@@ -59,14 +59,23 @@ function push(changes) {
     if (index === undefined) {
       rowOf.set(change.uid, known.length);
       known.push(row);
-      sheet.appendRow(row);
     } else {
       known[index] = row;
-      sheet.getRange(index + 2, 1, 1, HEADER.length).setValues([row]);
+      if (index < count) sheet.getRange(index + 2, 1, 1, HEADER.length).setValues([row]);
     }
   });
+  addRows(sheet, known.slice(count));
   SpreadsheetApp.flush();
   return { ok: true };
+}
+
+/** One write for all of them. Unlike appendRow, setValues fails past the last row of the grid, so it grows first. */
+function addRows(sheet, rows) {
+  if (rows.length === 0) return;
+  const start = sheet.getLastRow() + 1;
+  const missing = start + rows.length - 1 - sheet.getMaxRows();
+  if (missing > 0) sheet.insertRowsAfter(sheet.getMaxRows(), missing);
+  sheet.getRange(start, 1, rows.length, HEADER.length).setValues(rows);
 }
 
 /** Rows changed after [since], oldest change first. */

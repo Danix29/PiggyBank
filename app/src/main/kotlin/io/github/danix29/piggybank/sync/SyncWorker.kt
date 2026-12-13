@@ -34,7 +34,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val address = app.bridge.load() ?: return Result.success()
         return try {
             val client = BridgeClient(address)
-            sendPending(app.database.dao(), ZoneId.systemDefault()) { client.push(it) }
+            sendPending(app.database, ZoneId.systemDefault()) { client.push(it) }
             app.bridge.markSuccess()
             Result.success()
         } catch (e: CancellationException) {

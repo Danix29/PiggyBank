@@ -16,6 +16,17 @@ class FormatTest {
         expected.forEach { (minor, text) -> assertEquals(text, compactEuros(minor)) }
     }
 
+    @Test fun `money is the same from any thread`() {
+        val expected = listOf("-12,34\u00a0€", "0,05\u00a0€", "1.234.567,89\u00a0€")
+        val amounts = listOf(-1_234L, 5L, 123_456_789L)
+        assertEquals(expected, amounts.map { formatMoney(it) })
+        assertEquals("yen have no decimals", "1200", formatMoney(1_200, "JPY").filter(Char::isDigit))
+        assertEquals("700 ???", formatMoney(700, "???"))
+        val results = java.util.concurrent.ConcurrentLinkedQueue<List<String>>()
+        (1..8).map { kotlin.concurrent.thread { repeat(200) { results += amounts.map { formatMoney(it) } } } }.forEach { it.join() }
+        assertEquals(setOf(expected), results.toSet())
+    }
+
     @Test fun `typed amounts and dates`() {
         assertEquals(123_456L, parseTypedAmount("1.234,56"))
         assertNull(parseTypedAmount("12 y pico"))
