@@ -2,7 +2,10 @@ package io.github.danix29.piggybank.update
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.security.MessageDigest
 
 const val REPOSITORY = "https://github.com/Danix29/PiggyBank"
@@ -23,6 +26,21 @@ fun parseRelease(text: String, currentCode: Int): ReleaseInfo? =
     runCatching { json.decodeFromString<ReleaseInfo>(text) }.getOrNull()?.takeIf {
         it.versionCode > currentCode && versionPattern.matches(it.versionName) && hashPattern.matches(it.sha256)
     }
+
+/** Never writes more than [limit] bytes, whatever the server sends. */
+fun InputStream.copyLimited(out: OutputStream, limit: Long) {
+    val buffer = ByteArray(64 * 1024)
+    var total = 0L
+    while (true) {
+        val read = read(buffer)
+        if (read < 0) return
+        total += read
+        if (total > limit) throw IOException("too big")
+        out.write(buffer, 0, read)
+    }
+}
+
+fun InputStream.readLimited(limit: Long): ByteArray = ByteArrayOutputStream().also { copyLimited(it, limit) }.toByteArray()
 
 fun sha256(input: InputStream): String {
     val digest = MessageDigest.getInstance("SHA-256")

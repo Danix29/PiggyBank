@@ -7,6 +7,7 @@ import re
 import urllib.request
 from dataclasses import dataclass
 
+MAX_REPLY = 10_000_000
 URL = re.compile(r"https://script\.google\.com/macros/s/[\w-]+/exec")
 
 
@@ -41,7 +42,7 @@ class Bridge:
         """Latest state of every movement changed after [since], oldest change first."""
         latest: dict[str, Change] = {}
         while True:
-            reply = self._call("pull", since=since)
+            reply, start = self._call("pull", since=since), since
             for row in reply["changes"]:
                 change = Change(
                     row["uid"], row["order"], row["deleted"], row["date"], row["concept"], row["category"],
@@ -51,13 +52,15 @@ class Bridge:
                 since = max(since, change.order)
             if not reply["more"]:
                 return sorted(latest.values(), key=lambda change: change.order)
+            if since <= start:
+                raise BridgeError("La hoja no avanza al leer los cambios.")
 
     def _call(self, action: str, **data: object) -> dict:
         body = json.dumps({"secret": self._secret, "action": action, **data}).encode()
         request = urllib.request.Request(self._url, body, {"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(request, timeout=self._timeout) as response:
-                reply = json.loads(response.read())
+                reply = json.loads(response.read(MAX_REPLY))
         except (OSError, ValueError) as error:
             raise BridgeError(f"Sin respuesta válida de Google ({type(error).__name__}).") from None
         if not reply.get("ok"):

@@ -14,6 +14,7 @@ import io.github.danix29.piggybank.data.RecurringEntity
 import io.github.danix29.piggybank.data.RuleEntity
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -59,16 +60,22 @@ data class ImportFile(
 ) {
     companion object {
         const val NAME = "piggybank-import.json"
+        const val MAX_BYTES = 10L * 1024 * 1024
         private val json = Json { ignoreUnknownKeys = true }
+        private val uidPattern = Regex("[A-Za-z0-9][A-Za-z0-9-]{0,63}")
+
+        /** The size goes first: the folder is shared storage and anything could be there. */
+        fun read(file: File): ImportFile? =
+            if (file.length() > MAX_BYTES) null else runCatching { file.readText() }.getOrNull()?.let(::parse)
 
         /** Returns null unless every row can be used: half an import would be worse than none. */
         fun parse(text: String): ImportFile? = runCatching {
             json.decodeFromString<ImportFile>(text).also { file ->
                 require(file.version == 1)
-                file.movements.forEach { LocalDate.parse(it.date); requireNotNull(categoryOf(it.category)) }
+                file.movements.forEach { require(uidPattern.matches(it.uid)); LocalDate.parse(it.date); requireNotNull(categoryOf(it.category)) }
                 file.recurring.forEach { LocalDate.parse(it.nextDue); requireNotNull(categoryOf(it.category)); require(it.amountMinor > 0) }
                 require(file.movements.isNotEmpty() || file.recurring.isNotEmpty() || file.accounts.isNotEmpty() || file.bridge != null)
-                require(file.bridge == null || isBridgeUrl(file.bridge.url))
+                require(file.bridge == null || (isBridgeUrl(file.bridge.url) && file.bridge.secret.isNotBlank()))
             }
         }.getOrNull()
     }

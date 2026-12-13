@@ -14,7 +14,7 @@ from piggybank_desktop import bridge as bridge_module
 from piggybank_desktop import sync as sync_module
 from piggybank_desktop.bridge import Bridge, BridgeError, Change
 from piggybank_desktop.config import Config
-from piggybank_desktop.workbook import BACKUPS, WorkbookBusy, WorkbookDamaged, back_up, edit
+from piggybank_desktop.workbook import BACKUPS, WorkbookBusy, WorkbookDamaged, back_up, edit, shut_down
 
 SHEET = "📋 Movimientos"
 URL = "https://script.google.com/macros/s/abc/exec"
@@ -95,6 +95,36 @@ def test_shop_name_is_never_a_formula(book: Path) -> None:
     assert sheet["C8"].value == '=HYPERLINK("http://example.com")' and sheet["C8"].data_type != "f"
 
 
+def test_no_text_becomes_a_formula(book: Path) -> None:
+    texts = {"category": "=1+1", "type": "=2+2", "account": "@SUM(A1)"}
+    run(book, change("=3+3", **texts))
+    sheet = openpyxl.load_workbook(book)[SHEET]
+    cells = [sheet.cell(8, column) for column in (4, 5, 10, 11)]
+    assert [cell.value for cell in cells] == ["=1+1", "=2+2", "@SUM(A1)", "=3+3"]
+    assert all(cell.data_type != "f" for cell in cells)
+
+
+class Stubborn:
+    """Excel objects that refuse to close."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def Close(self, _save: bool) -> None:
+        self.calls.append("close")
+        raise RuntimeError
+
+    def Quit(self) -> None:
+        self.calls.append("quit")
+        raise RuntimeError
+
+
+def test_excel_quits_even_when_the_book_does_not_close() -> None:
+    stubborn = Stubborn()
+    shut_down(stubborn, stubborn)
+    assert stubborn.calls == ["close", "quit"]
+
+
 def test_chart_and_formats_survive(book: Path) -> None:
     run(book, change())
     wb = openpyxl.load_workbook(book)
@@ -149,24 +179,38 @@ def test_backup_is_made_and_only_ten_are_kept(book: Path) -> None:
     assert len(list((book.parent / BACKUPS).iterdir())) == 10
 
 
+class Response:
+    def __init__(self, body: dict) -> None:
+        self.body = body
+
+    def __enter__(self) -> "Response":
+        return self
+
+    def __exit__(self, *_: object) -> None: ...
+
+    def read(self, limit: int) -> bytes:
+        return json.dumps(self.body).encode()[:limit]
+
+
+def test_pull_that_does_not_advance_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bridge_module.urllib.request, "urlopen", lambda request, timeout: Response({"ok": True, "more": True, "changes": []}))
+    with pytest.raises(BridgeError):
+        Bridge(URL, "s").pull(0)
+
+
+def test_oversized_reply_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bridge_module, "MAX_REPLY", 20)
+    monkeypatch.setattr(bridge_module.urllib.request, "urlopen", lambda request, timeout: Response({"ok": True, "more": False, "changes": []}))
+    with pytest.raises(BridgeError):
+        Bridge(URL, "s").pull(0)
+
+
 def test_pull_joins_pages_and_keeps_the_latest(monkeypatch: pytest.MonkeyPatch) -> None:
     def row(uid: str, order: int, amount: int) -> dict:
         return {"uid": uid, "order": order, "deleted": False, "date": "2026-12-13", "concept": "x", "category": "Otros",
                 "type": "Gasto", "amountMinor": amount, "account": "B", "internal": False}
 
     pages = {0: {"ok": True, "more": True, "changes": [row("a", 1, 1), row("b", 2, 2)]}, 2: {"ok": True, "more": False, "changes": [row("a", 3, 9)]}}
-
-    class Response:
-        def __init__(self, body: dict) -> None:
-            self.body = body
-
-        def __enter__(self) -> "Response":
-            return self
-
-        def __exit__(self, *_: object) -> None: ...
-
-        def read(self) -> bytes:
-            return json.dumps(self.body).encode()
 
     monkeypatch.setattr(bridge_module.urllib.request, "urlopen", lambda request, timeout: Response(pages[json.loads(request.data)["since"]]))
     assert [(c.uid, c.amount_minor) for c in Bridge(URL, "s").pull(0)] == [("b", 2), ("a", 9)]

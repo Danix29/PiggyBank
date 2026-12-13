@@ -256,42 +256,74 @@ fun ImportCard() {
     val app = LocalContext.current.piggy
     var file by remember { mutableStateOf<ImportFile?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    var invalid by remember { mutableStateOf(false) }
+    var replacesBridge by remember { mutableStateOf(false) }
+    var confirming by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
     var resumed by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) { resumed++; onPauseOrDispose { } }
     LaunchedEffect(resumed) {
         withContext(Dispatchers.IO) {
             if (file != null || working || !app.importFile.exists()) return@withContext
-            file = ImportFile.parse(app.importFile.readText())
-            if (file == null) message = "El archivo preparado en el PC no es válido."
+            val read = ImportFile.read(app.importFile)
+            // Another sheet would receive every future movement, so replacing it is never silent.
+            replacesBridge = read?.bridge != null && app.bridge.isPaired && app.bridge.load() != read.bridge
+            invalid = read == null
+            message = if (invalid) "El archivo preparado en el PC no es válido." else null
+            file = read
         }
     }
+
+    fun discard() {
+        app.scope.launch { app.importFile.delete() }
+        file = null
+        message = null
+        invalid = false
+        confirming = false
+    }
+
+    fun import(ready: ImportFile) {
+        working = true
+        app.scope.launch {
+            val done = runCatching { Importer(app.database, app.ledger).run(ready) }.isSuccess
+            if (done) {
+                ready.bridge?.let(app.bridge::save)
+                app.importFile.delete()
+                SyncWorker.request(app, now = true)
+                file = null
+            }
+            message = if (done) "Importado correctamente." else "No se ha podido importar. No se ha cambiado nada."
+            confirming = false
+            working = false
+        }
+    }
+
     val ready = file
     if (ready == null && message == null) return
     Section("Datos del PC") {
         Panel(highlight = ready != null) {
             Text(message ?: "Datos listos para importar", fontWeight = FontWeight.Medium)
-            if (ready == null) return@Panel
-            listOfNotNull(
-                ready.movements.size.takeIf { it > 0 }?.let { (if (ready.replaceCategories) "Categorías revisadas de $it movimientos" else "$it movimientos") },
-                ready.accounts.size.takeIf { it > 0 }?.let { "$it cuentas" },
-                ready.recurring.size.takeIf { it > 0 }?.let { "$it pagos recurrentes" },
-                "Conexión con tu hoja de Google".takeIf { ready.bridge != null },
-            ).forEach { Muted("· $it") }
-            Button(enabled = !working, onClick = {
-                working = true
-                app.scope.launch {
-                    val added = runCatching { Importer(app.database, app.ledger).run(ready) }.getOrNull()
-                    if (added != null) {
-                        ready.bridge?.let(app.bridge::save)
-                        app.importFile.delete()
-                        SyncWorker.request(app, now = true)
-                        file = null
-                    }
-                    message = if (added == null) "No se ha podido importar. No se ha cambiado nada." else "Importado correctamente."
-                    working = false
+            if (ready != null) {
+                listOfNotNull(
+                    ready.movements.size.takeIf { it > 0 }?.let { if (ready.replaceCategories) "Categorías revisadas de $it movimientos" else "$it movimientos" },
+                    ready.accounts.size.takeIf { it > 0 }?.let { "$it cuentas" },
+                    ready.recurring.size.takeIf { it > 0 }?.let { "$it pagos recurrentes" },
+                    "Conexión con tu hoja de Google".takeIf { ready.bridge != null },
+                ).forEach { Muted("· $it") }
+                if (replacesBridge) {
+                    Text(
+                        "Cambia la conexión actual: tus movimientos se enviarán a otra hoja. Acepta solo si lo has preparado tú.",
+                        color = LocalMoneyColors.current.warning,
+                    )
                 }
-            }) { Text(if (working) "Importando…" else "Importar") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (ready != null) {
+                    val label = if (working) "Importando…" else if (confirming) "Sí, cambiar la hoja" else "Importar"
+                    Button(enabled = !working, onClick = { if (replacesBridge && !confirming) confirming = true else import(ready) }) { Text(label) }
+                }
+                if (ready != null || invalid) TextButton(enabled = !working, onClick = ::discard) { Text("Descartar") }
+            }
         }
     }
 }

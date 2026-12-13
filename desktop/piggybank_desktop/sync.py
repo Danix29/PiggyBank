@@ -17,8 +17,8 @@ _EURO_PER_BAR = 562.5
 
 
 def _text(value: str) -> str:
-    """The apostrophe stops Excel from running a shop name as a formula."""
-    return "'" + value
+    """The apostrophe stops Excel from running a text as a formula."""
+    return "'" + value if value else value
 
 
 def excel_day(iso: str) -> int:
@@ -101,13 +101,13 @@ def _write(sheet: Any, row: int, change: Change, config: Config) -> None:
     sheet.Cells(row, DATE).NumberFormatLocal = sheet.Cells(config.first_row, DATE).NumberFormatLocal
     sheet.Cells(row, ICON).Value = config.icons.get(change.category, "")
     sheet.Cells(row, CONCEPT).Value = _text(change.concept)
-    sheet.Cells(row, CATEGORY).Value = config.labels.get(change.category, change.category)
-    sheet.Cells(row, TYPE).Value = change.type
+    sheet.Cells(row, CATEGORY).Value = _text(config.labels.get(change.category, change.category))
+    sheet.Cells(row, TYPE).Value = _text(change.type)
     sheet.Cells(row, AMOUNT).Value = amount
     sheet.Cells(row, INTERNAL).Value = "SI" if change.internal else "NO"
     sheet.Cells(row, WEIGHT).Value = "▮" * max(1, round(abs(amount) / _EURO_PER_BAR))
-    sheet.Cells(row, ACCOUNT).Value = change.account
-    sheet.Cells(row, UID).Value = change.uid
+    sheet.Cells(row, ACCOUNT).Value = _text(change.account)
+    sheet.Cells(row, UID).Value = _text(change.uid)
 
 
 def sync(config: Config, bridge: Bridge) -> dict[str, int]:

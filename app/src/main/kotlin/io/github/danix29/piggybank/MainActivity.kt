@@ -47,6 +47,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         piggy.scope.launch { DailyCheckWorker.schedule(applicationContext) }
+        // Before the first frame, so the list of recent apps never gets a picture of the content.
+        if (piggy.settings.preferences.value.lock) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             val preferences by piggy.settings.preferences.collectAsStateWithLifecycle()
             val dark = preferences.theme.isDark()
