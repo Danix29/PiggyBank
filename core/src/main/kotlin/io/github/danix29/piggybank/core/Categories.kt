@@ -76,6 +76,8 @@ data class MonthSummary(
     val expense: Long,
     val byCategory: Map<Category, Long>,
     val byAccount: Map<String, Long>,
+    val incomeByCategory: Map<Category, Long>,
+    val incomeByAccount: Map<String, Long>,
 ) {
     val net: Long get() = income - expense
 }
@@ -89,6 +91,9 @@ fun summarize(lines: List<LedgerLine>, month: YearMonth): MonthSummary {
         byCategory = spending.groupBy { it.category }.mapValues { (_, l) -> -l.sumOf { it.amountMinor } },
         byAccount = spending.filter { it.accountId != null }.groupBy { it.accountId!! }
             .mapValues { (_, l) -> -l.sumOf { it.amountMinor } },
+        incomeByCategory = income.groupBy { it.category }.mapValues { (_, l) -> l.sumOf { it.amountMinor } },
+        incomeByAccount = income.filter { it.accountId != null }.groupBy { it.accountId!! }
+            .mapValues { (_, l) -> l.sumOf { it.amountMinor } },
     )
 }
 

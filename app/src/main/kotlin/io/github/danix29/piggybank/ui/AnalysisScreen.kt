@@ -38,10 +38,8 @@ import androidx.compose.ui.unit.dp
 import io.github.danix29.piggybank.R
 import io.github.danix29.piggybank.SPANISH
 import io.github.danix29.piggybank.core.DayTotal
-import io.github.danix29.piggybank.core.Kind
 import io.github.danix29.piggybank.core.cumulativeSpending
 import io.github.danix29.piggybank.core.dailyTotals
-import io.github.danix29.piggybank.core.merchantKey
 import io.github.danix29.piggybank.core.monthlySeries
 import io.github.danix29.piggybank.formatMoney
 import java.time.LocalDate
@@ -70,6 +68,8 @@ fun AnalysisScreen(state: UiState, onOpen: (Long) -> Unit) {
     var back by rememberSaveable { mutableIntStateOf(0) }
     val month = YearMonth.now().minusMonths(back.toLong())
     val lines = remember(state) { state.movements.map { it.line(state.zone) } }
+
+    var detail by remember { mutableStateOf<Detail?>(null) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
         MonthHeader(back) { back = it }
@@ -108,25 +108,25 @@ fun AnalysisScreen(state: UiState, onOpen: (Long) -> Unit) {
             SpendingPaceChart(current, previous, length, day) { day = it }
         }
 
-        val shops = remember(state, month) { topShops(state, month) }
-        if (shops.isNotEmpty()) {
-            Section("Dónde más gastas") {
-                shops.forEach { (name, times, spent) ->
-                    Line(name, if (times == 1) "1 compra" else "$times compras", formatMoney(spent))
-                    Bar(spent.toFloat() / shops.first().third, LocalMoneyColors.current.expense)
-                }
+        var income by rememberSaveable { mutableStateOf(false) }
+        val origins = remember(state, month, income) { state.origins(month, income) }
+        FlowSwitch(income) { income = it }
+        Section(if (income) "De dónde viene el dinero" else "Dónde más gastas") {
+            if (origins.isEmpty()) Muted(if (income) "Sin ingresos este mes." else "Sin gastos este mes.")
+            origins.filter { it.total > 0 }.take(8).forEach { origin ->
+                val times = origin.movements.size
+                Line(
+                    origin.name, if (times == 1) "1 movimiento" else "$times movimientos", formatMoney(origin.total),
+                    onClick = { detail = Detail(origin.name, origin.movements) },
+                )
+                Bar(origin.total.toFloat() / origins.first().total, if (income) LocalMoneyColors.current.income else LocalMoneyColors.current.expense)
             }
         }
     }
+    detail?.let { DetailSheet(it, state, onOpen) { detail = null } }
 }
 
 private fun signed(minor: Long) = (if (minor > 0) "+" else "") + formatMoney(minor)
-
-private fun topShops(state: UiState, month: YearMonth): List<Triple<String, Int, Long>> = state.movements
-    .filter { !it.pending && !it.internal && it.amountMinor < 0 && it.kind != Kind.BIZUM && YearMonth.from(it.date(state.zone)) == month }
-    .groupBy { merchantKey(it.concept) }.filterKeys { it.isNotEmpty() }
-    .map { (_, all) -> Triple(all.first().concept, all.size, -all.sumOf { it.amountMinor }) }
-    .sortedByDescending { it.third }.take(5)
 
 /** Each day shows its net. The sign tells income from expense, so color is never the only clue. */
 @Composable

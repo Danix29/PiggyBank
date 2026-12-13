@@ -20,6 +20,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -96,6 +99,29 @@ fun Bar(fraction: Float, color: Color = MaterialTheme.colorScheme.primary) {
             .background(MaterialTheme.colorScheme.surfaceContainerHighest),
     ) {
         Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(color))
+    }
+}
+
+/** Switches a breakdown between where the money goes and where it comes from. */
+@Composable
+fun FlowSwitch(income: Boolean, onChange: (Boolean) -> Unit) = SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 28.dp)) {
+    listOf(false to "Gastos", true to "Ingresos").forEachIndexed { index, (value, label) ->
+        SegmentedButton(
+            selected = income == value, onClick = { onChange(value) }, shape = SegmentedButtonDefaults.itemShape(index, 2),
+            colors = SegmentedButtonDefaults.colors(inactiveContainerColor = Color.Transparent),
+        ) { Text(label) }
+    }
+}
+
+/** The movements behind one figure of a breakdown. */
+class Detail(val title: String, val movements: List<MovementEntity>)
+
+@Composable
+fun DetailSheet(detail: Detail, state: UiState, onOpen: (Long) -> Unit, onClose: () -> Unit) = Sheet(onClose) {
+    Text(detail.title, style = MaterialTheme.typography.titleLarge)
+    Column {
+        detail.movements.sortedByDescending { kotlin.math.abs(it.amountMinor) }
+            .forEach { MovementRow(it, state, showDate = true, onClick = { onClose(); onOpen(it.id) }) }
     }
 }
 
