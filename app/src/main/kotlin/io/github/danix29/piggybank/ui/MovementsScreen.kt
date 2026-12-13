@@ -79,9 +79,9 @@ fun Sheet(onClose: () -> Unit, content: @Composable () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun <T> Choices(options: List<T>, selected: T?, label: (T) -> String, onSelect: (T) -> Unit) {
+fun <T> Choices(options: List<T>, selected: T?, label: (T) -> String, icon: (@Composable (T) -> Unit)? = null, onSelect: (T) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { FilterChip(selected = it == selected, onClick = { onSelect(it) }, label = { Text(label(it)) }) }
+        options.forEach { FilterChip(selected = it == selected, onClick = { onSelect(it) }, label = { Text(label(it)) }, leadingIcon = icon?.let { draw -> { draw(it) } }) }
     }
 }
 
@@ -146,7 +146,7 @@ fun MovementEditor(movement: MovementEntity?, state: UiState, act: Act, onClose:
         AmountField(amount, "Importe") { amount = it }
         OutlinedTextField(concept, { concept = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Concepto") })
         DateField(date) { date = it }
-        Choices(state.accounts, state.accounts.find { it.id == account }, { it.label }) { account = it.id }
+        Choices(groupAccounts(state.accounts, state.balances).flatMap { it.accounts }, state.accounts.find { it.id == account }, { it.label }, icon = { BankDot(bankOf(it.id)) }) { account = it.id }
         if (movement == null) Choices(Category.entries, category, { "${it.icon} ${it.label}" }) { category = it }
         Row {
             Button(

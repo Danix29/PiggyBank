@@ -159,7 +159,7 @@ fun RecurringEditor(original: RecurringEntity, state: UiState, act: Act, onClose
         AmountField(amount, "Importe") { amount = it }
         Choices(Frequency.entries, frequency, { it.label }) { frequency = it }
         DateField(date, "Próximo cobro (día/mes/año)") { date = it }
-        Choices(state.accounts, state.accounts.find { it.id == account }, { it.label }) { account = it.id }
+        Choices(groupAccounts(state.accounts, state.balances).flatMap { it.accounts }, state.accounts.find { it.id == account }, { it.label }, icon = { BankDot(bankOf(it.id)) }) { account = it.id }
         Row {
             Button(
                 enabled = name.isNotBlank() && minor != null && day != null,

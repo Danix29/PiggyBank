@@ -80,8 +80,12 @@ fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> U
         }
         if (state.balances.isNotEmpty()) {
             Section("Saldos") {
-                state.accounts.filter { it.id in state.balances }.forEach { Line(it.label, value = formatMoney(state.balances.getValue(it.id))) }
-                if (state.balances.size > 1) Line("Total", value = formatMoney(state.balances.values.sum()))
+                val groups = groupAccounts(state.accounts.filter { it.id in state.balances }, state.balances)
+                if (state.balances.size > 1) {
+                    Text(formatMoney(state.balances.values.sum()), Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                    ShareBar(groups)
+                }
+                AccountGroups(groups, state.balances, missing = null, onClick = null)
             }
         }
     }
@@ -117,6 +121,7 @@ private fun Breakdown(state: UiState, month: YearMonth, summary: MonthSummary, o
             accounts.forEach { (id, total) ->
                 val label = state.accountLabel(id) ?: id
                 Line(label, value = formatMoney(total), onClick = { onDetail(Detail("$name: $label", state.flow(month, income).filter { it.accountId == id })) })
+                Bar(total.toFloat() / accounts.first().value.coerceAtLeast(1), bankOf(id).color())
             }
         }
     }
