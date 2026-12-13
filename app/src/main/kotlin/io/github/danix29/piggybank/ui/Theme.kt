@@ -1,0 +1,56 @@
+package io.github.danix29.piggybank.ui
+
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import io.github.danix29.piggybank.ThemeMode
+
+/** AMOLED: every surface is pure black and separation comes from thin outlines, not from greys. */
+private val amoled = darkColorScheme(
+    primary = Color(0xFFFF9EB0), onPrimary = Color.Black,
+    primaryContainer = Color(0xFF3A1820), onPrimaryContainer = Color(0xFFFFD9DF),
+    secondary = Color(0xFFFFD9DF), onSecondary = Color.Black,
+    secondaryContainer = Color(0xFF2A1519), onSecondaryContainer = Color(0xFFFFD9DF),
+    background = Color.Black, onBackground = Color(0xFFF2F2F2),
+    surface = Color.Black, onSurface = Color(0xFFF2F2F2), onSurfaceVariant = Color(0xFFA3A3A3),
+    surfaceVariant = Color(0xFF141414), surfaceTint = Color.Black,
+    surfaceContainerLowest = Color.Black, surfaceContainerLow = Color.Black, surfaceContainer = Color.Black,
+    surfaceContainerHigh = Color(0xFF0C0C0C), surfaceContainerHighest = Color(0xFF1C1C1C),
+    outline = Color(0xFF5A5A5A), outlineVariant = Color(0xFF242424), error = Color(0xFFFFB4AB),
+)
+
+private val sunny = lightColorScheme(
+    primary = Color(0xFFA62B4A), onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFD9DF), onPrimaryContainer = Color(0xFF3F0015),
+    secondary = Color(0xFF7A2038), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFFBE3E7), onSecondaryContainer = Color(0xFF3F0015),
+    background = Color(0xFFFCFAF9), onBackground = Color(0xFF1B1B1B),
+    surface = Color(0xFFFCFAF9), onSurface = Color(0xFF1B1B1B), onSurfaceVariant = Color(0xFF5C5A5A),
+    surfaceVariant = Color(0xFFF0ECEB), surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFFCFAF9),
+    surfaceContainer = Color(0xFFFCFAF9), surfaceContainerHigh = Color.White, surfaceContainerHighest = Color(0xFFEDE8E7),
+    outline = Color(0xFF8A8685), outlineVariant = Color(0xFFE3DDDC), error = Color(0xFFB3261E),
+)
+
+data class MoneyColors(val income: Color, val warning: Color)
+
+val LocalMoneyColors = staticCompositionLocalOf { MoneyColors(Color.Green, Color.Yellow) }
+
+@Composable
+fun ThemeMode.isDark(): Boolean = when (this) {
+    ThemeMode.SUN -> false
+    ThemeMode.MOON -> true
+    ThemeMode.AUTO -> isSystemInDarkTheme()
+}
+
+@Composable
+fun PiggyTheme(dark: Boolean, content: @Composable () -> Unit) {
+    val money = if (dark) MoneyColors(Color(0xFF86D993), Color(0xFFFFC46B)) else MoneyColors(Color(0xFF1E7A35), Color(0xFF8A5300))
+    CompositionLocalProvider(LocalMoneyColors provides money) {
+        MaterialTheme(colorScheme = if (dark) amoled else sunny, content = content)
+    }
+}

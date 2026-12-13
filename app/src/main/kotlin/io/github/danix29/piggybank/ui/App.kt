@@ -1,0 +1,91 @@
+package io.github.danix29.piggybank.ui
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import io.github.danix29.piggybank.Preferences
+import io.github.danix29.piggybank.R
+import io.github.danix29.piggybank.data.Ledger
+import io.github.danix29.piggybank.piggy
+import kotlinx.coroutines.launch
+
+private enum class Tab(val label: String, @param:DrawableRes val icon: Int) {
+    HOME("Inicio", R.drawable.ic_home),
+    MOVEMENTS("Movimientos", R.drawable.ic_list),
+    PLANNING("Planificación", R.drawable.ic_plan),
+    SETTINGS("Ajustes", R.drawable.ic_settings),
+}
+
+/** Runs a ledger change outside the screen, so closing the app does not cut it halfway. */
+typealias Act = (suspend Ledger.() -> Unit) -> Unit
+
+@Composable
+fun Root(state: UiState, preferences: Preferences) {
+    val app = LocalContext.current.piggy
+    var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
+    var openId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    val act: Act = { block -> app.scope.launch { app.ledger.block() } }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
+                Tab.entries.forEach {
+                    NavigationBarItem(
+                        selected = tab == it, onClick = { tab = it },
+                        icon = { Glyph(it.icon, null) }, label = { Text(it.label, maxLines = 1) },
+                    )
+                }
+            }
+        },
+        floatingActionButton = {
+            if (tab == Tab.MOVEMENTS) {
+                FloatingActionButton(onClick = { adding = true }) {
+                    Glyph(R.drawable.ic_add, "Añadir movimiento", MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+            }
+        },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            when (tab) {
+                Tab.HOME -> HomeScreen(state, act, onOpen = { openId = it }, onPlan = { tab = Tab.PLANNING })
+                Tab.MOVEMENTS -> MovementsScreen(state, onOpen = { openId = it })
+                Tab.PLANNING -> PlanningScreen(state, act)
+                Tab.SETTINGS -> SettingsScreen(state, preferences, act)
+            }
+        }
+    }
+    state.movement(openId)?.let { MovementSheet(it, state, act, onClose = { openId = null }) }
+    if (adding) MovementEditor(null, state, act, onClose = { adding = false })
+}
+
+@Composable
+fun LockScreen(onUnlock: () -> Unit) {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("PiggyBank", style = MaterialTheme.typography.headlineMedium)
+            Button(onClick = onUnlock) { Text("Desbloquear") }
+        }
+    }
+}

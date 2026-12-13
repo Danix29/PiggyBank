@@ -1,0 +1,100 @@
+package io.github.danix29.piggybank
+
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+import android.hardware.biometrics.BiometricPrompt
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.SystemClock
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.danix29.piggybank.ui.LockScreen
+import io.github.danix29.piggybank.ui.PiggyTheme
+import io.github.danix29.piggybank.ui.Root
+import io.github.danix29.piggybank.ui.UiState
+import io.github.danix29.piggybank.ui.isDark
+import io.github.danix29.piggybank.ui.observeUi
+
+private const val LOCK_AFTER = 60_000L
+private const val AUTHENTICATORS = BIOMETRIC_STRONG or DEVICE_CREDENTIAL
+
+class MainActivity : ComponentActivity() {
+    private var unlocked by mutableStateOf(false)
+    private var leftAt = 0L
+    private var prompting = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) piggy.updater.check(installNow = false)
+        setContent {
+            val preferences by piggy.settings.preferences.collectAsStateWithLifecycle()
+            val dark = preferences.theme.isDark()
+            LaunchedEffect(dark) {
+                val style = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)
+                enableEdgeToEdge(style, style)
+            }
+            LaunchedEffect(preferences.lock) {
+                val secure = WindowManager.LayoutParams.FLAG_SECURE
+                if (preferences.lock) window.addFlags(secure) else window.clearFlags(secure)
+            }
+            PiggyTheme(dark) {
+                if (preferences.lock && !unlocked) {
+                    LockScreen(onUnlock = ::unlock)
+                } else {
+                    val flow = remember { observeUi(piggy.database.dao()) }
+                    val state by flow.collectAsStateWithLifecycle(initialValue = UiState())
+                    Root(state, preferences)
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > LOCK_AFTER) unlocked = false
+        if (piggy.settings.preferences.value.lock && !unlocked) unlock()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (isChangingConfigurations) return
+        leftAt = SystemClock.elapsedRealtime()
+        // While asking for the fingerprint or PIN the app is not really being left.
+        if (!prompting) piggy.updater.installIfReady()
+    }
+
+    private fun unlock() {
+        if (prompting) return
+        val available = getSystemService(BiometricManager::class.java).canAuthenticate(AUTHENTICATORS)
+        if (available != BiometricManager.BIOMETRIC_SUCCESS) {
+            // Without any screen lock on the phone there is nothing to ask for.
+            unlocked = true
+            return
+        }
+        prompting = true
+        BiometricPrompt.Builder(this).setTitle("Abrir PiggyBank").setAllowedAuthenticators(AUTHENTICATORS).build()
+            .authenticate(
+                CancellationSignal(), mainExecutor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        prompting = false
+                        unlocked = true
+                    }
+
+                    override fun onAuthenticationError(code: Int, message: CharSequence) {
+                        prompting = false
+                    }
+                },
+            )
+    }
+}

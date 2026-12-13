@@ -1,0 +1,39 @@
+package io.github.danix29.piggybank
+
+import io.github.danix29.piggybank.update.parseRelease
+import io.github.danix29.piggybank.update.sha256
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class ReleaseInfoTest {
+    private val hash = "a".repeat(64)
+    private fun json(code: Any = 2, name: String = "1.0.1", sha: String = hash) =
+        """{"versionCode": $code, "versionName": "$name", "sha256": "$sha", "future": true}"""
+
+    @Test fun `newer version is accepted from our repository only`() {
+        val release = parseRelease(json(), currentCode = 1)!!
+        assertEquals("https://github.com/Danix29/PiggyBank/releases/download/v1.0.1/piggybank.apk", release.apkUrl)
+        assertEquals(2, release.versionCode)
+    }
+
+    @Test fun `same or older version is ignored`() {
+        assertNull(parseRelease(json(), currentCode = 2))
+        assertNull(parseRelease(json(), currentCode = 3))
+    }
+
+    @Test fun `name cannot change the address`() {
+        assertNull(parseRelease(json(name = "1.0/../../../evil"), 1))
+        assertNull(parseRelease(json(name = ""), 1))
+    }
+
+    @Test fun `broken data is ignored`() {
+        assertNull(parseRelease(json(sha = "123"), 1))
+        assertNull(parseRelease("<html>not found</html>", 1))
+        assertNull(parseRelease("{}", 1))
+    }
+
+    @Test fun `hash of known content`() = assertEquals(
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", sha256("abc".byteInputStream()),
+    )
+}

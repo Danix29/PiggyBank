@@ -1,0 +1,97 @@
+package io.github.danix29.piggybank
+
+import android.graphics.Bitmap
+import androidx.compose.material3.Surface
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import io.github.danix29.piggybank.core.Category
+import io.github.danix29.piggybank.core.Frequency
+import io.github.danix29.piggybank.core.Kind
+import io.github.danix29.piggybank.core.Reason
+import io.github.danix29.piggybank.core.Shortfall
+import io.github.danix29.piggybank.core.Source
+import io.github.danix29.piggybank.data.AccountEntity
+import io.github.danix29.piggybank.data.MovementEntity
+import io.github.danix29.piggybank.data.RecurringEntity
+import io.github.danix29.piggybank.ui.PiggyTheme
+import io.github.danix29.piggybank.ui.Root
+import io.github.danix29.piggybank.ui.UiState
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.time.LocalDate
+
+/** Renders every tab with synthetic data. Images go to build/screens. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(application = NoticeListenerTest.QuietApp::class, qualifiers = "es-rES-w411dp-h891dp-xhdpi")
+class ScreensTest {
+    @get:Rule val compose = createComposeRule()
+    private val now = System.currentTimeMillis()
+    private val soon = LocalDate.now().plusDays(2)
+
+    private fun movement(id: Long, minor: Long, concept: String, category: Category, kind: Kind = Kind.CARD) = MovementEntity(
+        id = id, uid = "$id", amountMinor = minor, concept = concept, kind = kind, at = now - id * 1_000, accountId = "b100", category = category,
+    )
+
+    private val state = UiState(
+        movements = listOf(
+            movement(1, -2_340, "Supermercado Ejemplo", Category.GROCERIES),
+            movement(2, 80_000, "Empresa Ejemplo", Category.TRANSFER, Kind.TRANSFER),
+            movement(3, -1_250, "Café Ejemplo", Category.FOOD),
+            movement(4, -1_250, "Hostelería Norte", Category.FOOD).copy(reviewOf = 3, reviewReason = Reason.DIFFERENT_MERCHANT),
+        ),
+        sources = mapOf(1L to setOf(Source.B100, Source.GOOGLE_WALLET), 3L to setOf(Source.GOOGLE_WALLET), 4L to setOf(Source.B100)),
+        accounts = listOf(AccountEntity("b100", "B100", 10_000), AccountEntity("santander", "Santander")),
+        balances = mapOf("b100" to 2_500),
+        budgets = mapOf(Category.GROCERIES to 25_000, Category.FOOD to 1_000),
+        recurring = listOf(RecurringEntity(1, "Gimnasio Ejemplo", 3_000, "b100", Category.OTHER, Frequency.MONTHLY, soon.dayOfMonth, soon.toEpochDay())),
+        shortfalls = listOf(Shortfall(1, "b100", soon, 500)),
+    )
+
+    private fun show(dark: Boolean) = compose.setContent {
+        PiggyTheme(dark) { Surface { Root(state, Preferences(theme = if (dark) ThemeMode.MOON else ThemeMode.SUN)) } }
+    }
+
+    private fun shoot(name: String): Bitmap {
+        compose.waitForIdle()
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        File("build/screens").apply { mkdirs() }.resolve("$name.png").outputStream()
+            .use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return bitmap
+    }
+
+    @Test fun `dark theme is pure black`() {
+        show(dark = true)
+        val home = shoot("home-dark")
+        assertEquals(0xFF000000.toInt(), home.getPixel(4, home.height / 2))
+        assertEquals(0xFF000000.toInt(), home.getPixel(4, home.height - 4))
+    }
+
+    @Test fun `every tab opens`() {
+        show(dark = true)
+        compose.onNodeWithText("Movimientos").performClick()
+        shoot("movements-dark")
+        compose.onNodeWithText("Planificación").performClick()
+        shoot("planning-dark")
+        compose.onNodeWithText("Ajustes").performClick()
+        shoot("settings-dark")
+        compose.onNodeWithText(BuildConfig.VERSION_NAME).performScrollTo()
+        shoot("settings-end-dark")
+    }
+
+    @Test fun `light theme renders`() {
+        show(dark = false)
+        shoot("home-light")
+    }
+}

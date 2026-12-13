@@ -1,0 +1,260 @@
+package io.github.danix29.piggybank.ui
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings as SystemSettings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.danix29.piggybank.BuildConfig
+import io.github.danix29.piggybank.Preferences
+import io.github.danix29.piggybank.R
+import io.github.danix29.piggybank.ThemeMode
+import io.github.danix29.piggybank.capture.NoticeListener
+import io.github.danix29.piggybank.core.Source
+import io.github.danix29.piggybank.data.AccountEntity
+import io.github.danix29.piggybank.data.NoticeStatus
+import io.github.danix29.piggybank.formatMoney
+import io.github.danix29.piggybank.parseTypedAmount
+import io.github.danix29.piggybank.piggy
+import io.github.danix29.piggybank.update.UpdateState
+import kotlin.math.roundToInt
+
+private fun Context.open(intent: Intent) = runCatching { startActivity(intent) }
+
+/** Shown until the app can work on its own; each step disappears once it is done. */
+@Composable
+fun SetupCard() {
+    val context = LocalContext.current
+    var resumed by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) { resumed++; onPauseOrDispose { } }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { resumed++ }
+    val listening = remember(resumed) { NoticeListener.isAllowed(context) }
+    val notifying = remember(resumed) { context.piggy.alerts.canNotify() }
+    val unrestricted = remember(resumed) {
+        context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
+    }
+    if (listening && notifying && unrestricted) return
+
+    Section("Para empezar") {
+        if (!listening) {
+            Panel(highlight = true) {
+                Text("Leer los avisos del banco", fontWeight = FontWeight.Medium)
+                Muted("Solo se leen las apps que elijas. Si Android lo bloquea, abre la información de la app, toca ⋮ y «Permitir ajustes restringidos».")
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = { context.openListenerSettings() }) { Text("Dar permiso") }
+                    TextButton(onClick = { context.openAppInfo() }) { Text("Info de la app") }
+                }
+            }
+        }
+        if (!notifying && Build.VERSION.SDK_INT >= 33) {
+            Panel {
+                Text("Enviarte alertas", fontWeight = FontWeight.Medium)
+                Muted("Para avisarte de saldo insuficiente y presupuestos.")
+                SecondaryButton("Permitir", onClick = { ask.launch(Manifest.permission.POST_NOTIFICATIONS) })
+            }
+        }
+        if (!unrestricted) {
+            Panel {
+                Text("Funcionar en segundo plano", fontWeight = FontWeight.Medium)
+                Muted("Evita que el móvil cierre la app y se pierdan avisos.")
+                SecondaryButton("Permitir", onClick = { context.openBatterySettings() })
+            }
+        }
+    }
+}
+
+private fun Context.openListenerSettings() = open(
+    Intent(SystemSettings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
+        SystemSettings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, ComponentName(this, NoticeListener::class.java).flattenToString(),
+    ),
+)
+
+private fun Context.openAppInfo() =
+    open(Intent(SystemSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+
+/** Not distributed through Play, and a notification reader needs to stay alive. */
+@SuppressLint("BatteryLife")
+private fun Context.openBatterySettings() =
+    open(Intent(SystemSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", packageName, null)))
+
+@Composable
+fun SettingsScreen(state: UiState, preferences: Preferences, act: Act) {
+    val settings = LocalContext.current.piggy.settings
+    var account by remember { mutableStateOf<AccountEntity?>(null) }
+    var showUnread by rememberSaveable { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 8.dp)) {
+        Section("Tema") { ThemeSlider(preferences.theme) { mode -> settings.change { it.copy(theme = mode) } } }
+        Section("Apps que escucho") {
+            Source.entries.forEach { source ->
+                Toggle(source.label, null, source in preferences.sources) { on ->
+                    settings.change { it.copy(sources = if (on) it.sources + source else it.sources - source) }
+                }
+            }
+        }
+        Section("Cuentas y saldos") {
+            state.accounts.forEach {
+                Line(it.label, value = state.balances[it.id]?.let(::formatMoney) ?: "Poner saldo", onClick = { account = it })
+            }
+        }
+        Section("Alertas de saldo") {
+            val days = preferences.alertDays
+            Text("Avisar $days ${if (days == 1) "día" else "días"} antes del cobro")
+            Slider(
+                days.toFloat(), { v -> settings.change { it.copy(alertDays = v.roundToInt()) } },
+                Modifier.semantics { contentDescription = "Días de antelación"; stateDescription = "$days" },
+                valueRange = 1f..7f, steps = 5,
+            )
+        }
+        Section("Seguridad") {
+            Toggle("Bloqueo con huella", "También oculta la app en recientes y capturas.", preferences.lock) { on ->
+                settings.change { it.copy(lock = on) }
+            }
+        }
+        val unrecognized = state.unread.count { it.status == NoticeStatus.UNRECOGNIZED }
+        Section("Avisos no usados") {
+            Line(
+                if (unrecognized == 0) "Todo reconocido" else "$unrecognized sin reconocer",
+                "Los que ignoré o no supe leer", onClick = { showUnread = true },
+            )
+        }
+        UpdateSection()
+        Text(
+            BuildConfig.VERSION_NAME, Modifier.align(Alignment.End).padding(top = 32.dp),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline,
+        )
+    }
+
+    account?.let { selected -> BalanceEditor(selected, state.balances[selected.id], act) { account = null } }
+    if (showUnread) UnreadSheet(state, act) { showUnread = false }
+}
+
+@Composable
+private fun ThemeSlider(mode: ThemeMode, onChange: (ThemeMode) -> Unit) {
+    val names = mapOf(ThemeMode.SUN to "Claro", ThemeMode.AUTO to "Automático, como el móvil", ThemeMode.MOON to "Negro AMOLED")
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Glyph(R.drawable.ic_sun, null)
+        Slider(
+            mode.ordinal.toFloat(), { v -> ThemeMode.entries[v.roundToInt()].let { if (it != mode) onChange(it) } },
+            Modifier.weight(1f).semantics { contentDescription = "Tema"; stateDescription = names.getValue(mode) },
+            valueRange = 0f..2f, steps = 1,
+            // Three positions, not a progress bar: both sides of the thumb look the same.
+            colors = SliderDefaults.colors(
+                activeTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                activeTickColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                inactiveTickColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+        )
+        Glyph(R.drawable.ic_moon, null)
+    }
+    Muted(names.getValue(mode))
+}
+
+@Composable
+private fun Toggle(title: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).heightIn(min = 52.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title)
+            if (detail != null) Muted(detail)
+        }
+        Switch(checked, onCheckedChange = null)
+    }
+}
+
+@Composable
+private fun UpdateSection() {
+    val updater = LocalContext.current.piggy.updater
+    val update by updater.state.collectAsStateWithLifecycle()
+    val busy = update is UpdateState.Checking || update is UpdateState.Downloading || update is UpdateState.Installing
+    Section("Actualizaciones") {
+        val message = when (val u = update) {
+            UpdateState.Idle -> "Se buscan solas al abrir la app."
+            UpdateState.Checking -> "Buscando…"
+            UpdateState.UpToDate -> "Tienes la última versión."
+            is UpdateState.Downloading -> "Descargando la ${u.versionName}…"
+            is UpdateState.Ready -> "La ${u.versionName} se instalará al salir de la app."
+            UpdateState.Installing -> "Instalando…"
+            is UpdateState.Failed -> u.message
+        }
+        Muted(message, Modifier.padding(bottom = 10.dp))
+        SecondaryButton(if (update is UpdateState.Ready) "Instalar ahora" else "Buscar actualización", enabled = !busy) {
+            updater.check(installNow = true)
+        }
+    }
+}
+
+@Composable
+private fun BalanceEditor(account: AccountEntity, current: Long?, act: Act, onClose: () -> Unit) {
+    var text by rememberSaveable { mutableStateOf(current?.let(::typed).orEmpty()) }
+    var negative by rememberSaveable { mutableStateOf((current ?: 0) < 0) }
+    val minor = parseTypedAmount(text)
+    Sheet(onClose) {
+        Text(account.label, style = MaterialTheme.typography.titleLarge)
+        AmountField(text, "Saldo actual") { text = it }
+        Toggle("Saldo negativo", null, negative) { negative = it }
+        Muted("Copia el saldo que muestra tu banco ahora. Los movimientos siguientes lo actualizarán.")
+        Row {
+            Button(enabled = minor != null, onClick = { act { setBalance(account.id, if (negative) -minor!! else minor) }; onClose() }) { Text("Guardar") }
+            if (current != null) TextButton(onClick = { act { setBalance(account.id, null) }; onClose() }) { Text("Dejar de calcular") }
+        }
+    }
+}
+
+@Composable
+private fun UnreadSheet(state: UiState, act: Act, onClose: () -> Unit) = Sheet(onClose) {
+    Text("Avisos no usados", style = MaterialTheme.typography.titleLarge)
+    if (state.unread.isEmpty()) Muted("No hay ninguno.")
+    state.unread.sortedBy { it.status != NoticeStatus.UNRECOGNIZED }.take(50).forEach { notice ->
+        Panel(highlight = notice.status == NoticeStatus.UNRECOGNIZED) {
+            Muted(notice.source.label)
+            if (notice.title.isNotBlank()) Text(notice.title, fontWeight = FontWeight.Medium)
+            Text(notice.text)
+            if (notice.status == NoticeStatus.UNRECOGNIZED) TextButton(onClick = { act { dismissNotice(notice.id) } }) { Text("Ignorar") }
+        }
+    }
+}
