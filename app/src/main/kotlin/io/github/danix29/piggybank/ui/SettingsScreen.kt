@@ -276,7 +276,7 @@ fun ImportCard() {
             Text(message ?: "Datos listos para importar", fontWeight = FontWeight.Medium)
             if (ready == null) return@Panel
             listOfNotNull(
-                ready.movements.size.takeIf { it > 0 }?.let { "$it movimientos" },
+                ready.movements.size.takeIf { it > 0 }?.let { (if (ready.replaceCategories) "Categorías revisadas de $it movimientos" else "$it movimientos") },
                 ready.accounts.size.takeIf { it > 0 }?.let { "$it cuentas" },
                 ready.recurring.size.takeIf { it > 0 }?.let { "$it pagos recurrentes" },
                 "Conexión con tu hoja de Google".takeIf { ready.bridge != null },

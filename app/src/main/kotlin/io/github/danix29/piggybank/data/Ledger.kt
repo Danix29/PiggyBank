@@ -18,7 +18,7 @@ import io.github.danix29.piggybank.core.Repost
 import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.core.following
 import io.github.danix29.piggybank.core.matchesCharge
-import io.github.danix29.piggybank.core.merchantKey
+import io.github.danix29.piggybank.core.ruleKey
 import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -234,8 +234,8 @@ class Ledger(
     suspend fun setCategory(id: Long, category: Category) {
         edit(id) { it.copy(category = category, categoryByUser = true) }
         val movement = dao.movement(id) ?: return
-        val key = merchantKey(movement.concept)
-        if (movement.kind != Kind.BIZUM && key.isNotEmpty()) dao.putRule(RuleEntity(key, category))
+        val key = ruleKey(movement.concept, movement.kind)
+        if (key.isNotEmpty()) dao.putRule(RuleEntity(key, category))
     }
 
     suspend fun addManual(amountMinor: Long, concept: String, category: Category, accountId: String?, at: Long) = change {
