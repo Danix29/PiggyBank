@@ -1,9 +1,12 @@
 package io.github.danix29.piggybank
 
+import io.github.danix29.piggybank.update.isCheckDue
 import io.github.danix29.piggybank.update.parseRelease
 import io.github.danix29.piggybank.update.sha256
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReleaseInfoTest {
@@ -31,6 +34,12 @@ class ReleaseInfoTest {
         assertNull(parseRelease(json(sha = "123"), 1))
         assertNull(parseRelease("<html>not found</html>", 1))
         assertNull(parseRelease("{}", 1))
+    }
+
+    @Test fun `reopening looks for updates again after a minute`() {
+        assertTrue(isCheckDue(last = null, now = 5))
+        assertFalse(isCheckDue(last = 1_000, now = 60_999))
+        assertTrue(isCheckDue(last = 1_000, now = 61_000))
     }
 
     @Test fun `hash of known content`() = assertEquals(
