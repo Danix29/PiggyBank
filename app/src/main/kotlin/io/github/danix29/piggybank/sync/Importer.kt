@@ -1,0 +1,116 @@
+package io.github.danix29.piggybank.sync
+
+import androidx.room.withTransaction
+import io.github.danix29.piggybank.core.Category
+import io.github.danix29.piggybank.core.Kind
+import io.github.danix29.piggybank.core.merchantKey
+import io.github.danix29.piggybank.data.AccountEntity
+import io.github.danix29.piggybank.data.Ledger
+import io.github.danix29.piggybank.data.MovementEntity
+import io.github.danix29.piggybank.data.PiggyDatabase
+import io.github.danix29.piggybank.data.RuleEntity
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
+
+@Serializable
+data class ImportedMovement(
+    val uid: String,
+    val date: String,
+    val concept: String,
+    val category: String,
+    val kind: Kind,
+    val amountMinor: Long,
+    val accountId: String,
+    /** Counts for the balance, unlike history that the starting balance already includes. */
+    val live: Boolean = false,
+)
+
+@Serializable
+data class ImportedAccount(val id: String, val label: String, val openingMinor: Long, val openingAt: Long)
+
+@Serializable
+data class BridgeAddress(val url: String, val secret: String)
+
+/** Prepared on the PC and copied to the private folder of the app over USB. */
+@Serializable
+data class ImportFile(
+    val version: Int,
+    val movements: List<ImportedMovement>,
+    val accounts: List<ImportedAccount> = emptyList(),
+    val bridge: BridgeAddress? = null,
+) {
+    companion object {
+        const val NAME = "piggybank-import.json"
+        private val json = Json { ignoreUnknownKeys = true }
+
+        /** Returns null unless every row can be used: half an import would be worse than none. */
+        fun parse(text: String): ImportFile? = runCatching {
+            json.decodeFromString<ImportFile>(text).also { file ->
+                require(file.version == 1)
+                file.movements.forEach { LocalDate.parse(it.date); requireNotNull(categoryOf(it.category)) }
+                require(file.bridge == null || isBridgeUrl(file.bridge.url))
+            }
+        }.getOrNull()
+    }
+}
+
+private fun categoryOf(label: String) = Category.entries.find { it.label == label }
+
+class Importer(private val db: PiggyDatabase, private val ledger: Ledger, private val zone: ZoneId = ZoneId.systemDefault()) {
+    private val dao = db.dao()
+
+    /** Returns how many movements are new. Running the same file again adds nothing. */
+    suspend fun run(file: ImportFile): Int {
+        val added = db.withTransaction {
+            file.accounts.forEach { dao.putAccount(AccountEntity(it.id, it.label, it.openingMinor, it.openingAt)) }
+            learn(file.movements)
+            addMovements(file.movements)
+        }
+        ledger.changed()
+        return added
+    }
+
+    private suspend fun addMovements(incoming: List<ImportedMovement>): Int {
+        val present = dao.movements()
+        val known = present.mapTo(mutableSetOf()) { it.uid }
+        val captured = present.filterTo(mutableListOf()) { !it.imported && !it.pending }
+        var added = 0
+        incoming.filter { it.uid !in known }.forEach { item ->
+            val day = LocalDate.parse(item.date)
+            val twin = captured.filter {
+                it.accountId == item.accountId && it.amountMinor == item.amountMinor &&
+                    abs(ChronoUnit.DAYS.between(it.date(zone), day)) <= 3
+            }.minByOrNull { abs(ChronoUnit.DAYS.between(it.date(zone), day)) }
+            if (twin != null) {
+                captured -= twin
+                ledger.adopt(twin.id, item.uid)
+            } else {
+                dao.addMovement(item.toEntity(day))
+                added++
+            }
+        }
+        return added
+    }
+
+    private fun ImportedMovement.toEntity(day: LocalDate) = MovementEntity(
+        uid = uid, amountMinor = amountMinor, concept = concept, kind = kind,
+        at = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli(), accountId = accountId,
+        category = categoryOf(category)!!, categoryByUser = true, fixed = true, imported = !live,
+    )
+
+    /** The generic category teaches nothing: it usually means the shop was never classified. */
+    private suspend fun learn(movements: List<ImportedMovement>) {
+        val known = dao.rules().map { it.merchantKey }.toSet()
+        movements.filter { it.kind != Kind.BIZUM && it.amountMinor < 0 }
+            .groupBy({ merchantKey(it.concept) }, { categoryOf(it.category)!! })
+            .filterKeys { it.isNotEmpty() && it !in known }
+            .forEach { (key, categories) ->
+                val usual = categories.groupingBy { it }.eachCount().maxBy { it.value }.key
+                if (usual != Category.OTHER) dao.putRule(RuleEntity(key, usual))
+            }
+    }
+}

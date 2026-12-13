@@ -1,0 +1,145 @@
+package io.github.danix29.piggybank
+
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import io.github.danix29.piggybank.core.Category
+import io.github.danix29.piggybank.core.Source
+import io.github.danix29.piggybank.data.Ledger
+import io.github.danix29.piggybank.data.PiggyDatabase
+import io.github.danix29.piggybank.data.RawNotice
+import io.github.danix29.piggybank.data.balances
+import io.github.danix29.piggybank.sync.Change
+import io.github.danix29.piggybank.sync.ImportFile
+import io.github.danix29.piggybank.sync.Importer
+import io.github.danix29.piggybank.sync.isBridgeUrl
+import io.github.danix29.piggybank.sync.sendPending
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.time.ZoneId
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = android.app.Application::class)
+class SyncTest {
+    private val zone = ZoneId.of("Europe/Madrid")
+    private val noon = LocalDate.of(2026, 12, 13).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+    private lateinit var db: PiggyDatabase
+    private lateinit var ledger: Ledger
+    private lateinit var importer: Importer
+    private val dao get() = db.dao()
+
+    @Before fun open() {
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), PiggyDatabase::class.java)
+            .addCallback(PiggyDatabase.DefaultAccounts).build()
+        ledger = Ledger(db, zone, now = { noon })
+        importer = Importer(db, ledger, zone)
+    }
+
+    @After fun close() = db.close()
+
+    private suspend fun buy(minor: String = "1,50", at: Long = noon) =
+        ledger.ingest(RawNotice(Source.B100, "k$at", "", "Compra de $minor € en CAFE EJEMPLO", at))
+
+    @Test fun `sends each change once and only what is needed`() = runBlocking {
+        buy()
+        val sent = mutableListOf<Change>()
+        assertTrue(sendPending(dao, zone) { sent += it })
+        val change = sent.single()
+        assertEquals(listOf("2026-12-13", "CAFE EJEMPLO", "Comida/Ocio", "Gasto", "B100"), listOf(change.date, change.concept, change.category, change.type, change.account))
+        assertEquals(-150, change.amountMinor)
+        sendPending(dao, zone) { error("nothing left to send") }
+        Unit
+    }
+
+    @Test fun `a failed send keeps everything queued`() = runBlocking {
+        buy()
+        runCatching { sendPending(dao, zone) { throw java.io.IOException() } }
+        assertEquals(1, dao.outbox(10).size)
+    }
+
+    @Test fun `a change made while sending is not lost`() = runBlocking {
+        buy()
+        val id = dao.movements().single().id
+        val categories = mutableListOf<String>()
+        sendPending(dao, zone) { batch ->
+            categories += batch.single().category
+            if (categories.size == 1) ledger.setCategory(id, Category.ONLINE)
+        }
+        assertEquals(listOf("Comida/Ocio", "Compras online"), categories)
+    }
+
+    @Test fun `deletion travels without details`() = runBlocking {
+        buy()
+        ledger.delete(dao.movements().single().id)
+        sendPending(dao, zone) { assertTrue(it.single().deleted); assertEquals("", it.single().concept) }
+        Unit
+    }
+
+    @Test fun `refund is sent as a negative expense and income as income`() = runBlocking {
+        ledger.ingest(RawNotice(Source.B100, "a", "", "Devolución de 3,00 € de TIENDA", noon))
+        ledger.ingest(RawNotice(Source.B100, "b", "", "Transferencia recibida de 9,00 €", noon))
+        val types = mutableMapOf<Long, String>()
+        sendPending(dao, zone) { all -> all.forEach { types[it.amountMinor] = it.type } }
+        assertEquals(mapOf(300L to "Gasto", 900L to "Ingreso"), types)
+    }
+
+    @Test fun `only the google script address is accepted`() {
+        assertTrue(isBridgeUrl("https://script.google.com/macros/s/AKfy_c-x1/exec"))
+        listOf(
+            "http://script.google.com/macros/s/a/exec", "https://script.google.com.evil.com/macros/s/a/exec",
+            "https://evil.com/?https://script.google.com/macros/s/a/exec", "https://a@evil.com/macros/s/a/exec", "",
+        ).forEach { assertFalse(it, isBridgeUrl(it)) }
+    }
+
+    private fun file(vararg movements: String, extra: String = "") =
+        ImportFile.parse("""{"version":1,"movements":[${movements.joinToString()}]$extra}""")!!
+
+    private fun item(uid: String, date: String = "2026-12-13", minor: Long = -150, category: String = "Otros", live: Boolean = false) =
+        """{"uid":"$uid","date":"$date","concept":"CAFE EJEMPLO 12","category":"$category","kind":"CARD","amountMinor":$minor,"accountId":"b100","live":$live}"""
+
+    @Test fun `importing twice changes nothing and history is not sent again`() = runBlocking {
+        val data = file(item("x1", "2026-01-05"), item("x2", "2026-01-05"))
+        assertEquals(2, importer.run(data))
+        assertEquals(0, importer.run(data))
+        assertTrue(dao.outbox(10).isEmpty())
+    }
+
+    @Test fun `a notice already captured adopts the imported identity`() = runBlocking {
+        buy()
+        importer.run(file(item("x1"), item("x2")))
+        assertEquals(setOf("x1", "x2"), dao.movements().map { it.uid }.toSet())
+        assertEquals(1, dao.movements().count { !it.imported })
+        assertTrue(dao.outbox(10).none { it.uid !in setOf("x1", "x2") })
+    }
+
+    @Test fun `history does not move the balance but a held payment does`() = runBlocking {
+        val accounts = ""","accounts":[{"id":"b100","label":"B100","openingMinor":10000,"openingAt":${noon - 1}},{"id":"fund","label":"Fondo","openingMinor":5000,"openingAt":0}]"""
+        importer.run(file(item("old", "2026-11-01"), item("held", live = true), extra = accounts))
+        val balances = balances(dao.accounts(), dao.movements())
+        assertEquals(9_850L, balances["b100"])
+        assertEquals(5_000L, balances["fund"])
+    }
+
+    @Test fun `history teaches categories except the generic one`() = runBlocking {
+        importer.run(file(item("a", category = "Compras online", date = "2026-01-05"), extra = ""))
+        buy()
+        assertEquals(Category.ONLINE, dao.movements().single { !it.imported }.category)
+        importer.run(file(item("b", category = "Otros", date = "2026-01-06")))
+        assertEquals(Category.ONLINE, dao.rules().single().category)
+    }
+
+    @Test fun `unknown data is refused as a whole`() {
+        assertEquals(null, ImportFile.parse("{}"))
+        assertEquals(null, ImportFile.parse("""{"version":2,"movements":[]}"""))
+        assertEquals(null, ImportFile.parse("""{"version":1,"movements":[${item("a", category = "Nueva")}]}"""))
+        assertEquals(null, ImportFile.parse("""{"version":1,"movements":[${item("a", date = "13/12/2026")}]}"""))
+    }
+}

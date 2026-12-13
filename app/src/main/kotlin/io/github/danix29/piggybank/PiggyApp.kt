@@ -7,12 +7,16 @@ import io.github.danix29.piggybank.alerts.Alerts
 import io.github.danix29.piggybank.alerts.DailyCheckWorker
 import io.github.danix29.piggybank.data.Ledger
 import io.github.danix29.piggybank.data.PiggyDatabase
+import io.github.danix29.piggybank.sync.BridgeStore
+import io.github.danix29.piggybank.sync.ImportFile
+import io.github.danix29.piggybank.sync.SyncWorker
 import io.github.danix29.piggybank.update.Updater
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.io.File
 
 const val TAG = "PiggyBank"
 
@@ -24,7 +28,9 @@ open class PiggyApp : Application() {
     val settings by lazy { Settings(this) }
     val database by lazy { PiggyDatabase.open(this) }
     val alerts by lazy { Alerts(this, database, settings) }
-    val ledger by lazy { Ledger(database, onChange = { alerts.check() }) }
+    val bridge by lazy { BridgeStore(this) }
+    val ledger by lazy { Ledger(database, onChange = { alerts.check(); SyncWorker.request(this) }) }
+    val importFile get() = File(getExternalFilesDir(null), ImportFile.NAME)
     val updater by lazy { Updater(this, scope) }
 
     override fun onCreate() {
@@ -36,6 +42,7 @@ open class PiggyApp : Application() {
     protected open fun startBackgroundWork() {
         DailyCheckWorker.schedule(this)
         scope.launch { ledger.processPending() }
+        SyncWorker.request(this)
     }
 }
 

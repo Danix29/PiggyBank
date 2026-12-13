@@ -21,6 +21,7 @@ import io.github.danix29.piggybank.core.matchesCharge
 import io.github.danix29.piggybank.core.merchantKey
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 data class RawNotice(val source: Source, val key: String, val title: String, val text: String, val originAt: Long)
@@ -33,6 +34,12 @@ class Ledger(
     private val onChange: suspend () -> Unit = {},
 ) {
     private val dao = db.dao()
+    private val lastStamp = AtomicLong()
+
+    /** Strictly increasing, so two changes in the same millisecond are never confused. */
+    private fun stamp(): Long = lastStamp.updateAndGet { maxOf(it + 1, now()) }
+
+    suspend fun changed() = onChange()
 
     /** Stores the notice first, then processes it. Rereading a known notice is a no-op. */
     suspend fun ingest(raw: RawNotice) {
@@ -163,7 +170,7 @@ class Ledger(
                 dao.updateMovement(movement)
             }
         }
-        dao.putOutbox(OutboxEntity(movement.uid, deleted = movement.pending, changedAt = now()))
+        dao.putOutbox(OutboxEntity(movement.uid, deleted = movement.pending, changedAt = stamp()))
     }
 
     private suspend fun change(block: suspend () -> Unit) {
@@ -257,7 +264,15 @@ class Ledger(
 
     private suspend fun remove(movement: MovementEntity) {
         dao.deleteMovement(movement)
-        dao.putOutbox(OutboxEntity(movement.uid, deleted = true, changedAt = now()))
+        dao.putOutbox(OutboxEntity(movement.uid, deleted = true, changedAt = stamp()))
+    }
+
+    /** Gives a captured movement the identity it already has in the imported data. */
+    suspend fun adopt(id: Long, uid: String) {
+        val movement = dao.movement(id) ?: return
+        dao.forgetOutbox(movement.uid)
+        dao.updateMovement(movement.copy(uid = uid))
+        settle(id)
     }
 
     suspend fun setBalance(accountId: String, minor: Long?) = change {

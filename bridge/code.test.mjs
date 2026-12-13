@@ -1,0 +1,115 @@
+// Runs Code.gs against a small in-memory copy of the Google services: node --test bridge
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import vm from 'node:vm';
+
+const SECRET = 'test-secret';
+const sha = (text) => createHash('sha256').update(text).digest();
+const source = readFileSync(new URL('./Code.gs', import.meta.url), 'utf8')
+  .replace('__SECRET_SHA256__', sha(SECRET).toString('hex'));
+
+function start() {
+  const sheets = new Map();
+  const written = [];
+  const store = (value) => {
+    written.push(value);
+    if (typeof value === 'string' && value.startsWith("'")) return value.slice(1);
+    if (typeof value === 'string' && value.startsWith('=')) return '#FORMULA#';
+    return value;
+  };
+  const makeSheet = () => {
+    const rows = [];
+    return {
+      rows, getLastRow: () => rows.length, setFrozenRows() {}, appendRow: (row) => rows.push(row.map(store)),
+      getRange: (r, c, n, w) => ({
+        getValues: () => rows.slice(r - 1, r - 1 + n).map((row) => row.slice(c - 1, c - 1 + w)),
+        setValues: (values) => values.forEach((row, i) => { rows[r - 1 + i] = row.map(store); }),
+      }),
+    };
+  };
+  const book = {
+    getSheetByName: (name) => sheets.get(name) ?? null,
+    insertSheet: (name) => { sheets.set(name, makeSheet()); return sheets.get(name); },
+  };
+  const context = vm.createContext({
+    SpreadsheetApp: { getActiveSpreadsheet: () => book, flush() {} },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    Utilities: { DigestAlgorithm: { SHA_256: 1 }, computeDigest: (_, text) => [...sha(text)].map((b) => (b > 127 ? b - 256 : b)) },
+    ContentService: { MimeType: { JSON: 1 }, createTextOutput: (body) => ({ setMimeType: () => JSON.parse(body) }) },
+  });
+  vm.runInContext(source, context);
+  const post = (body) => context.doPost({ postData: { contents: typeof body === 'string' ? body : JSON.stringify(body) } });
+  return { post, call: (action, rest) => post({ secret: SECRET, action, ...rest }), rows: () => sheets.get('Movimientos')?.rows ?? [], written };
+}
+
+const change = (uid, rest = {}) => ({
+  uid, changedAt: 1, deleted: false, date: '2026-12-13', concept: 'Tienda', category: 'Otros', type: 'Gasto',
+  amountMinor: -1234, account: 'B100', internal: false, ...rest,
+});
+
+test('a wrong or missing secret changes nothing', () => {
+  const { post, rows } = start();
+  for (const secret of ['nope', '', undefined, null, 5, {}]) {
+    assert.deepEqual(post({ secret, action: 'push', changes: [change('a')] }), { ok: false, error: 'denied' });
+  }
+  assert.equal(post('not json').ok, false);
+  assert.equal(rows().length, 0);
+});
+
+test('sending the same change twice keeps one row', () => {
+  const { call, rows } = start();
+  call('push', { changes: [change('a'), change('a')] });
+  call('push', { changes: [change('a')] });
+  assert.equal(rows().length, 2);
+});
+
+test('a late older change does not overwrite a newer one', () => {
+  const { call } = start();
+  call('push', { changes: [change('a', { changedAt: 5, concept: 'Nuevo' })] });
+  call('push', { changes: [change('a', { changedAt: 3, concept: 'Viejo' })] });
+  assert.equal(call('pull', { since: 0 }).changes[0].concept, 'Nuevo');
+});
+
+test('pull returns only what changed since the last time, in order', () => {
+  const { call } = start();
+  call('push', { changes: [change('a'), change('b')] });
+  const first = call('pull', { since: 0 });
+  assert.deepEqual(first.changes.map((c) => c.uid), ['a', 'b']);
+  call('push', { changes: [change('a', { changedAt: 9, deleted: true })] });
+  const second = call('pull', { since: first.changes.at(-1).order });
+  assert.deepEqual(second.changes.map((c) => [c.uid, c.deleted]), [['a', true]]);
+});
+
+test('amounts survive the round trip to the cent', () => {
+  const { call } = start();
+  const amounts = [-1, 29, -1005, 8_057, 123_456_789];
+  call('push', { changes: amounts.map((amountMinor, i) => change(`n${i}`, { amountMinor })) });
+  assert.deepEqual(call('pull', { since: 0 }).changes.map((c) => c.amountMinor), amounts);
+});
+
+test('text is never written as a formula', () => {
+  const { call, rows } = start();
+  const concept = '=IMPORTXML("http://example.com")';
+  call('push', { changes: [change('a', { concept })] });
+  assert.equal(rows()[1][4], concept);
+});
+
+test('one invalid change rejects the whole batch', () => {
+  const { call, rows } = start();
+  const bad = [{ uid: '../x' }, { amountMinor: 1.5 }, { date: '13/12/2026' }, { concept: 'x'.repeat(301) }, { deleted: 'no' }];
+  for (const rest of bad) assert.equal(call('push', { changes: [change('ok'), change('b', rest)] }).ok, false);
+  assert.ok(rows().length <= 1);
+  assert.equal(call('push', { changes: Array.from({ length: 201 }, (_, i) => change(`x${i}`)) }).ok, false);
+});
+
+test('long lists come in pages', () => {
+  const { call } = start();
+  for (let i = 0; i < 3; i++) call('push', { changes: Array.from({ length: 200 }, (_, j) => change(`m${i}-${j}`)) });
+  const first = call('pull', { since: 0 });
+  assert.equal(first.more, true);
+  const second = call('pull', { since: first.changes.at(-1).order });
+  assert.equal(second.more, false);
+  assert.equal(first.changes.length + second.changes.length, 600);
+});

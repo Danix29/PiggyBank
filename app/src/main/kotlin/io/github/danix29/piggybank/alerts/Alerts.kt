@@ -14,6 +14,7 @@ import io.github.danix29.piggybank.Settings
 import io.github.danix29.piggybank.capture.NoticeListener
 import io.github.danix29.piggybank.data.PiggyDatabase
 import io.github.danix29.piggybank.data.SentAlertEntity
+import io.github.danix29.piggybank.sync.BridgeStore
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -50,6 +51,13 @@ class Alerts(private val context: Context, private val db: PiggyDatabase, privat
         }
     }
 
+    suspend fun warnIfNotSynced(bridge: BridgeStore) {
+        val waiting = db.dao().outbox(1).isNotEmpty() && System.currentTimeMillis() - bridge.lastSuccess > TWO_DAYS
+        if (bridge.isPaired && waiting && canNotify()) {
+            show(SYSTEM, "sync", "PiggyBank no puede sincronizar", "Lleva más de dos días sin enviar los movimientos a tu hoja.")
+        }
+    }
+
     fun show(channel: String, tag: String, title: String, text: String, intent: Intent? = null) {
         val open = intent ?: Intent(context, MainActivity::class.java)
         val pending = PendingIntent.getActivity(
@@ -68,5 +76,6 @@ class Alerts(private val context: Context, private val db: PiggyDatabase, privat
     companion object {
         const val MONEY = "money"
         const val SYSTEM = "system"
+        private const val TWO_DAYS = 2 * 86_400_000L
     }
 }

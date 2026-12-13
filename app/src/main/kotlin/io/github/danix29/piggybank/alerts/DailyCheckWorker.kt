@@ -19,6 +19,7 @@ class DailyCheckWorker(context: Context, params: WorkerParameters) : CoroutineWo
             app.ledger.purge()
             app.alerts.check()
             app.alerts.warnIfNotListening()
+            app.alerts.warnIfNotSynced(app.bridge)
         }
         schedule(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
         return Result.success()
