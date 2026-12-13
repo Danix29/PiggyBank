@@ -1,0 +1,134 @@
+package io.github.danix29.piggybank.ui
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.danix29.piggybank.data.MovementEntity
+import io.github.danix29.piggybank.formatMoney
+import io.github.danix29.piggybank.short
+
+private val rounded = RoundedCornerShape(16.dp)
+
+@Composable
+fun Glyph(@DrawableRes id: Int, description: String?, tint: Color = MaterialTheme.colorScheme.onSurface) =
+    Icon(painterResource(id), description, tint = tint)
+
+@Composable
+fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 28.dp)) {
+        Text(
+            title, Modifier.padding(bottom = 10.dp).semantics { heading() },
+            style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        content()
+    }
+}
+
+@Composable
+fun Panel(modifier: Modifier = Modifier, highlight: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val line = if (highlight) LocalMoneyColors.current.warning else MaterialTheme.colorScheme.outlineVariant
+    Column(
+        modifier.fillMaxWidth().padding(bottom = 10.dp).clip(rounded).border(1.dp, line, rounded).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp), content = content,
+    )
+}
+
+/** Row with a title, an optional detail and a value on the right. At least 48 dp high so it is easy to tap. */
+@Composable
+fun Line(title: String, detail: String? = null, value: String? = null, valueColor: Color = Color.Unspecified, onClick: (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .heightIn(min = 48.dp).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (detail != null) Muted(detail)
+        }
+        if (value != null) {
+            Text(value, Modifier.padding(start = 12.dp), color = valueColor, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+fun SecondaryButton(text: String, enabled: Boolean = true, onClick: () -> Unit) = OutlinedButton(
+    onClick, enabled = enabled, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+) { Text(text) }
+
+@Composable
+fun Muted(text: String, modifier: Modifier = Modifier) =
+    Text(text, modifier, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+@Composable
+fun Bar(fraction: Float, color: Color = MaterialTheme.colorScheme.primary) {
+    Box(
+        Modifier.fillMaxWidth().padding(bottom = 6.dp).height(6.dp).clip(RoundedCornerShape(3.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+    ) {
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(color))
+    }
+}
+
+@Composable
+fun MovementRow(movement: MovementEntity, state: UiState, showDate: Boolean = false, onClick: () -> Unit) {
+    val positive = movement.amountMinor > 0 && !movement.internal
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 56.dp).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(movement.category.icon, Modifier.width(36.dp), style = MaterialTheme.typography.titleMedium)
+        Column(Modifier.weight(1f)) {
+            Text(movement.concept.ifEmpty { "Sin concepto" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val details = listOfNotNull(
+                if (showDate) movement.date(state.zone).short() else null,
+                state.accountLabel(movement.accountId),
+                if (movement.transferId != null) "Traspaso" else movement.category.label,
+                if (movement.pending) "Por revisar" else null,
+            )
+            Text(
+                details.joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (movement.pending) LocalMoneyColors.current.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            (if (positive) "+" else "") + formatMoney(movement.amountMinor, movement.currency),
+            Modifier.padding(start = 12.dp), fontWeight = FontWeight.Medium,
+            color = when {
+                movement.internal -> MaterialTheme.colorScheme.onSurfaceVariant
+                positive -> LocalMoneyColors.current.income
+                else -> MaterialTheme.colorScheme.onSurface
+            },
+        )
+    }
+}

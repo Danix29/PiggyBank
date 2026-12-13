@@ -1,0 +1,36 @@
+package io.github.danix29.piggybank.update
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.InputStream
+import java.security.MessageDigest
+
+const val REPOSITORY = "https://github.com/Danix29/PiggyBank"
+const val RELEASE_INFO_URL = "$REPOSITORY/releases/latest/download/piggybank.json"
+
+@Serializable
+data class ReleaseInfo(val versionCode: Int, val versionName: String, val sha256: String) {
+    /** Built here, never read from the file, so the file cannot point anywhere else. */
+    val apkUrl: String get() = "$REPOSITORY/releases/download/v$versionName/piggybank.apk"
+}
+
+private val json = Json { ignoreUnknownKeys = true }
+private val versionPattern = Regex("""\d+\.\d+\.\d+""")
+private val hashPattern = Regex("[0-9a-f]{64}")
+
+/** Returns the release only when it is valid and newer than [currentCode]. */
+fun parseRelease(text: String, currentCode: Int): ReleaseInfo? =
+    runCatching { json.decodeFromString<ReleaseInfo>(text) }.getOrNull()?.takeIf {
+        it.versionCode > currentCode && versionPattern.matches(it.versionName) && hashPattern.matches(it.sha256)
+    }
+
+fun sha256(input: InputStream): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    val buffer = ByteArray(64 * 1024)
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        digest.update(buffer, 0, read)
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}

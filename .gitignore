@@ -1,0 +1,18 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+*.jks
+*.keystore
+*.apk
+*.xlsx
+*.xls
+*.csv
+*.bak
+*.db
+private/
+.env
+__pycache__/
+.idea/
+# Planning notes describe personal accounts, so they stay local
+docs/superpowers/
