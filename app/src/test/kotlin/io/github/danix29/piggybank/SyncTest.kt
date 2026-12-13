@@ -102,8 +102,8 @@ class SyncTest {
     private fun file(vararg movements: String, extra: String = "") =
         ImportFile.parse("""{"version":1,"movements":[${movements.joinToString()}]$extra}""")!!
 
-    private fun item(uid: String, date: String = "2026-12-13", minor: Long = -150, category: String = "Otros", live: Boolean = false) =
-        """{"uid":"$uid","date":"$date","concept":"CAFE EJEMPLO 12","category":"$category","kind":"CARD","amountMinor":$minor,"accountId":"b100","live":$live}"""
+    private fun item(uid: String, date: String = "2026-12-13", minor: Long = -150, category: String = "Otros") =
+        """{"uid":"$uid","date":"$date","concept":"CAFE EJEMPLO 12","category":"$category","kind":"CARD","amountMinor":$minor,"accountId":"b100"}"""
 
     @Test fun `importing twice changes nothing and history is not sent again`() = runBlocking {
         val data = file(item("x1", "2026-01-05"), item("x2", "2026-01-05"))
@@ -120,11 +120,11 @@ class SyncTest {
         assertTrue(dao.outbox(10).none { it.uid !in setOf("x1", "x2") })
     }
 
-    @Test fun `history does not move the balance but a held payment does`() = runBlocking {
+    @Test fun `history does not move the balance`() = runBlocking {
         val accounts = ""","accounts":[{"id":"b100","label":"B100","openingMinor":10000,"openingAt":${noon - 1}},{"id":"fund","label":"Fondo","openingMinor":5000,"openingAt":0}]"""
-        importer.run(file(item("old", "2026-11-01"), item("held", live = true), extra = accounts))
+        importer.run(file(item("old", "2026-11-01"), item("today"), extra = accounts))
         val balances = balances(dao.accounts(), dao.movements())
-        assertEquals(9_850L, balances["b100"])
+        assertEquals(10_000L, balances["b100"])
         assertEquals(5_000L, balances["fund"])
     }
 

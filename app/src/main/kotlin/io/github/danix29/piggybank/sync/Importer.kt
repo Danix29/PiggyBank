@@ -25,8 +25,6 @@ data class ImportedMovement(
     val kind: Kind,
     val amountMinor: Long,
     val accountId: String,
-    /** Counts for the balance, unlike history that the starting balance already includes. */
-    val live: Boolean = false,
 )
 
 @Serializable
@@ -99,7 +97,7 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
     private fun ImportedMovement.toEntity(day: LocalDate) = MovementEntity(
         uid = uid, amountMinor = amountMinor, concept = concept, kind = kind,
         at = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli(), accountId = accountId,
-        category = categoryOf(category)!!, categoryByUser = true, fixed = true, imported = !live,
+        category = categoryOf(category)!!, categoryByUser = true, fixed = true, imported = true,
     )
 
     /** The generic category teaches nothing: it usually means the shop was never classified. */
