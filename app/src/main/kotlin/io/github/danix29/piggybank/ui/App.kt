@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -80,6 +81,17 @@ fun Root(state: UiState, preferences: Preferences) {
     }
     state.movement(openId)?.let { MovementSheet(it, state, act, onClose = { openId = null }) }
     if (adding) MovementEditor(null, state, act, onClose = { adding = false })
+}
+
+/** Covers the few seconds until Android closes the app and opens the new version. */
+@Composable
+fun UpdatingScreen(versionName: String) {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator()
+            Text("Actualizando a la $versionName…")
+        }
+    }
 }
 
 @Composable

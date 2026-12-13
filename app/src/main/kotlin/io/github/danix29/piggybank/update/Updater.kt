@@ -7,6 +7,7 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.util.Log
+import androidx.core.content.edit
 import io.github.danix29.piggybank.BuildConfig
 import io.github.danix29.piggybank.TAG
 import kotlinx.coroutines.CoroutineScope
@@ -26,8 +27,8 @@ sealed interface UpdateState {
     data object Checking : UpdateState
     data object UpToDate : UpdateState
     data class Downloading(val versionName: String) : UpdateState
-    data class Ready(val versionName: String) : UpdateState
-    data object Installing : UpdateState
+    data class Ready(val versionName: String, val versionCode: Int) : UpdateState
+    data class Installing(val versionName: String) : UpdateState
     data class Failed(val message: String) : UpdateState
 }
 
@@ -36,14 +37,24 @@ private const val CHECK_PAUSE = 60_000L
 /** The short pause covers the fingerprint prompt and quick jumps between apps. */
 fun isCheckDue(last: Long?, now: Long): Boolean = last == null || now - last >= CHECK_PAUSE
 
+private const val OPENING = 20_000L
+
+/**
+ * Play Protect refuses installs started from the background, so they happen while the app is being opened.
+ * Later on they would interrupt the user, and a version that already failed is left for the manual button.
+ */
+fun shouldInstallOnOpen(readyCode: Int, attemptedCode: Int, sinceOpened: Long): Boolean =
+    readyCode != attemptedCode && sinceOpened in 0..OPENING
+
 class Updater(private val context: Context, private val scope: CoroutineScope) {
     private val mutex = Mutex()
     private var lastCheck: Long? = null
     private val mutable = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = mutable.asStateFlow()
+    private val store = context.getSharedPreferences("update", Context.MODE_PRIVATE)
     private val apk get() = File(context.cacheDir, "update.apk")
 
-    /** [installNow] is the manual button; otherwise the update waits until the app is left. */
+    /** [installNow] is the manual button. */
     fun check(installNow: Boolean) {
         if (BuildConfig.DEBUG) {
             mutable.value = UpdateState.Failed("La versión de pruebas no se actualiza.")
@@ -53,7 +64,8 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
             if (!mutex.tryLock()) return@launch
             try {
                 if (mutable.value !is UpdateState.Ready) download()
-                if (installNow && mutable.value is UpdateState.Ready) install()
+                val ready = mutable.value as? UpdateState.Ready
+                if (installNow && ready != null) install(ready.versionName)
             } catch (e: Exception) {
                 Log.w(TAG, "update failed: ${e.javaClass.simpleName}")
                 fail(if (e is IOException) "Sin conexión con el servidor de actualizaciones." else "No se ha podido actualizar.")
@@ -71,8 +83,11 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
         check(installNow = false)
     }
 
-    fun installIfReady() {
-        if (mutable.value is UpdateState.Ready) check(installNow = true)
+    fun installOnOpen(openedAt: Long) {
+        val ready = mutable.value as? UpdateState.Ready ?: return
+        if (!shouldInstallOnOpen(ready.versionCode, store.getInt(ATTEMPTED, 0), SystemClock.elapsedRealtime() - openedAt)) return
+        store.edit { putInt(ATTEMPTED, ready.versionCode) }
+        check(installNow = true)
     }
 
     fun fail(message: String) { mutable.value = UpdateState.Failed(message) }
@@ -93,7 +108,7 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
             fail("La descarga no ha superado la comprobación de seguridad.")
             return
         }
-        mutable.value = UpdateState.Ready(release.versionName)
+        mutable.value = UpdateState.Ready(release.versionName, release.versionCode)
     }
 
     /** Returns null on 404 (no release published yet). */
@@ -125,8 +140,8 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
             signers(downloaded).isNotEmpty() && signers(downloaded) == signers(installed)
     }
 
-    private fun install() {
-        mutable.value = UpdateState.Installing
+    private fun install(versionName: String) {
+        mutable.value = UpdateState.Installing(versionName)
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
@@ -147,4 +162,7 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
         }
     }
 
+    private companion object {
+        const val ATTEMPTED = "attempted"
+    }
 }

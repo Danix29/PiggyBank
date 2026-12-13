@@ -3,6 +3,7 @@ package io.github.danix29.piggybank
 import io.github.danix29.piggybank.update.isCheckDue
 import io.github.danix29.piggybank.update.parseRelease
 import io.github.danix29.piggybank.update.sha256
+import io.github.danix29.piggybank.update.shouldInstallOnOpen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -40,6 +41,13 @@ class ReleaseInfoTest {
         assertTrue(isCheckDue(last = null, now = 5))
         assertFalse(isCheckDue(last = 1_000, now = 60_999))
         assertTrue(isCheckDue(last = 1_000, now = 61_000))
+    }
+
+    @Test fun `installs while opening, once per version`() {
+        assertTrue(shouldInstallOnOpen(readyCode = 9, attemptedCode = 0, sinceOpened = 3_000))
+        assertTrue(shouldInstallOnOpen(readyCode = 9, attemptedCode = 8, sinceOpened = 20_000))
+        assertFalse("in the middle of use", shouldInstallOnOpen(readyCode = 9, attemptedCode = 0, sinceOpened = 20_001))
+        assertFalse("already refused", shouldInstallOnOpen(readyCode = 9, attemptedCode = 9, sinceOpened = 3_000))
     }
 
     @Test fun `hash of known content`() = assertEquals(

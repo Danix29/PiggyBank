@@ -226,8 +226,8 @@ private fun UpdateSection() {
             UpdateState.Checking -> "Buscando…"
             UpdateState.UpToDate -> "Tienes la última versión."
             is UpdateState.Downloading -> "Descargando la ${u.versionName}…"
-            is UpdateState.Ready -> "La ${u.versionName} se instalará al salir de la app."
-            UpdateState.Installing -> "Instalando…"
+            is UpdateState.Ready -> "La ${u.versionName} está lista."
+            is UpdateState.Installing -> "Instalando…"
             is UpdateState.Failed -> u.message
         }
         Muted(message, Modifier.padding(bottom = 10.dp))

@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -22,8 +23,10 @@ import io.github.danix29.piggybank.ui.LockScreen
 import io.github.danix29.piggybank.ui.PiggyTheme
 import io.github.danix29.piggybank.ui.Root
 import io.github.danix29.piggybank.ui.UiState
+import io.github.danix29.piggybank.ui.UpdatingScreen
 import io.github.danix29.piggybank.ui.isDark
 import io.github.danix29.piggybank.ui.observeUi
+import io.github.danix29.piggybank.update.UpdateState
 
 private const val LOCK_AFTER = 60_000L
 private const val AUTHENTICATORS = BIOMETRIC_STRONG or DEVICE_CREDENTIAL
@@ -31,6 +34,7 @@ private const val AUTHENTICATORS = BIOMETRIC_STRONG or DEVICE_CREDENTIAL
 class MainActivity : ComponentActivity() {
     private var unlocked by mutableStateOf(false)
     private var leftAt = 0L
+    private var openedAt by mutableLongStateOf(0L)
     private var prompting = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,8 +50,17 @@ class MainActivity : ComponentActivity() {
                 val secure = WindowManager.LayoutParams.FLAG_SECURE
                 if (preferences.lock) window.addFlags(secure) else window.clearFlags(secure)
             }
+            val locked = preferences.lock && !unlocked
+            val update by piggy.updater.state.collectAsStateWithLifecycle()
+            LaunchedEffect(update, locked, openedAt) {
+                // The fingerprint prompt has to be gone before Android closes the app.
+                if (!locked) piggy.updater.installOnOpen(openedAt)
+            }
             PiggyTheme(dark) {
-                if (preferences.lock && !unlocked) {
+                val installing = update as? UpdateState.Installing
+                if (installing != null) {
+                    UpdatingScreen(installing.versionName)
+                } else if (locked) {
                     LockScreen(onUnlock = ::unlock)
                 } else {
                     val flow = remember { observeUi(piggy.database.dao()) }
@@ -60,6 +73,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        openedAt = SystemClock.elapsedRealtime()
         // Here and not in onCreate: an app kept in memory is reopened without being created again.
         piggy.updater.checkOnOpen()
         if (leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > LOCK_AFTER) unlocked = false
@@ -70,8 +84,6 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         if (isChangingConfigurations) return
         leftAt = SystemClock.elapsedRealtime()
-        // While asking for the fingerprint or PIN the app is not really being left.
-        if (!prompting) piggy.updater.installIfReady()
     }
 
     private fun unlock() {
