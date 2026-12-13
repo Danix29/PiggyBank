@@ -14,12 +14,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.danix29.piggybank.core.MonthSummary
 import io.github.danix29.piggybank.core.Reason
 import io.github.danix29.piggybank.data.EUR
 import io.github.danix29.piggybank.data.MovementEntity
@@ -34,6 +36,8 @@ fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> U
     val month = YearMonth.now().minusMonths(back.toLong())
     val summary = remember(state, month) { state.summary(month) }
     val previous = remember(state, month) { state.summary(month.minusMonths(1)) }
+
+    var detail by remember { mutableStateOf<Detail?>(null) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
         MonthHeader(back) { back = it }
@@ -69,29 +73,50 @@ fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> U
                 }
             }
         }
-        if (summary.byCategory.isNotEmpty()) {
-            Section("Gasto por categoría") {
-                val top = summary.byCategory.values.max().coerceAtLeast(1)
-                summary.byCategory.entries.sortedByDescending { it.value }.forEach { (category, spent) ->
-                    val limit = state.budgets[category]
-                    Line("${category.icon}  ${category.label}", value = formatMoney(spent) + (limit?.let { " / ${formatMoney(it)}" } ?: ""))
-                    val over = limit != null && spent >= limit
-                    Bar(spent.toFloat() / (limit ?: top), if (over) LocalMoneyColors.current.warning else MaterialTheme.colorScheme.primary)
-                }
-            }
-        } else if (state.movements.isEmpty()) {
+        if (state.movements.isEmpty()) {
             Section("Movimientos") { Muted("Aquí aparecerá tu próximo pago en cuanto llegue el aviso del banco.") }
-        }
-        if (summary.byAccount.size > 1) {
-            Section("Gasto por cuenta") {
-                summary.byAccount.entries.sortedByDescending { it.value }
-                    .forEach { (id, spent) -> Line(state.accountLabel(id) ?: id, value = formatMoney(spent)) }
-            }
+        } else {
+            Breakdown(state, month, summary) { detail = it }
         }
         if (state.balances.isNotEmpty()) {
             Section("Saldos") {
                 state.accounts.filter { it.id in state.balances }.forEach { Line(it.label, value = formatMoney(state.balances.getValue(it.id))) }
                 if (state.balances.size > 1) Line("Total", value = formatMoney(state.balances.values.sum()))
+            }
+        }
+    }
+    detail?.let { DetailSheet(it, state, onOpen) { detail = null } }
+}
+
+@Composable
+private fun Breakdown(state: UiState, month: YearMonth, summary: MonthSummary, onDetail: (Detail) -> Unit) {
+    var income by rememberSaveable { mutableStateOf(false) }
+    val name = if (income) "Ingresos" else "Gastos"
+    val categories = (if (income) summary.incomeByCategory else summary.byCategory).entries.sortedByDescending { it.value }
+    val accounts = (if (income) summary.incomeByAccount else summary.byAccount).entries.sortedByDescending { it.value }
+    FlowSwitch(income) { income = it }
+    Section("$name por categoría") {
+        if (categories.isEmpty()) Muted(if (income) "Sin ingresos este mes." else "Sin gastos este mes.")
+        val top = categories.maxOfOrNull { it.value }?.coerceAtLeast(1) ?: 1
+        categories.forEach { (category, total) ->
+            val limit = state.budgets[category].takeIf { !income }
+            Line(
+                "${category.icon}  ${category.label}", value = formatMoney(total) + (limit?.let { " / ${formatMoney(it)}" } ?: ""),
+                onClick = { onDetail(Detail("$name: ${category.label}", state.flow(month, income).filter { it.category == category })) },
+            )
+            val color = when {
+                income -> LocalMoneyColors.current.income
+                limit != null && total >= limit -> LocalMoneyColors.current.warning
+                else -> LocalMoneyColors.current.expense
+            }
+            Bar(total.toFloat() / (limit ?: top), color)
+        }
+    }
+    if (accounts.size > 1) {
+        Section("$name por cuenta") {
+            accounts.forEach { (id, total) ->
+                val label = state.accountLabel(id) ?: id
+                Line(label, value = formatMoney(total), onClick = { onDetail(Detail("$name: $label", state.flow(month, income).filter { it.accountId == id })) })
             }
         }
     }

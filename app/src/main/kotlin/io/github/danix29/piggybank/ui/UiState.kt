@@ -43,7 +43,20 @@ data class UiState(
     fun movement(id: Long?): MovementEntity? = byId[id]
     fun accountLabel(id: String?): String? = accounts.find { it.id == id }?.label
     fun summary(month: YearMonth): MonthSummary = summarize(movements.map { it.line(zone) }, month)
+
+    /** Same movements that [summary] counts on each side: a refund belongs to the expenses. */
+    fun flow(month: YearMonth, income: Boolean): List<MovementEntity> = movements.filter {
+        !it.pending && !it.internal && YearMonth.from(it.date(zone)) == month && income == (it.amountMinor > 0 && !it.refund)
+    }
+
+    /** Where the money went or came from, largest first. */
+    fun origins(month: YearMonth, income: Boolean): List<Origin> =
+        flow(month, income).groupBy { merchantKey(it.concept) }.map { (key, all) ->
+            Origin(if (key.isEmpty()) "Sin nombre" else all.first().concept, all.sumOf { if (income) it.amountMinor else -it.amountMinor }, all)
+        }.sortedByDescending { it.total }
 }
+
+data class Origin(val name: String, val total: Long, val movements: List<MovementEntity>)
 
 private class Ledgered(val movements: List<MovementEntity>, val sources: Map<Long, Set<Source>>, val accounts: List<AccountEntity>)
 private class Planned(val budgets: Map<Category, Long>, val recurring: List<RecurringEntity>, val dismissed: List<DismissedSuggestionEntity>)

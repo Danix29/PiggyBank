@@ -81,6 +81,9 @@ class ScreensTest {
     @Test fun `dark theme is pure black`() {
         show(dark = true)
         val home = shoot("home-dark")
+        compose.onNodeWithText("Ingresos").performScrollTo().performClick()
+        compose.onNodeWithText("Saldos").performScrollTo()
+        shoot("home-income-dark")
         assertEquals(0xFF000000.toInt(), home.getPixel(4, home.height / 2))
         assertEquals(0xFF000000.toInt(), home.getPixel(4, home.height - 4))
     }
@@ -94,6 +97,9 @@ class ScreensTest {
         compose.onNodeWithText("Ritmo de gasto").performScrollTo()
         compose.onNodeWithText("Dónde más gastas").performScrollTo()
         shoot("analysis-end-dark")
+        compose.onNodeWithText("Ingresos").performScrollTo().performClick()
+        compose.onNodeWithText("De dónde viene el dinero").performScrollTo()
+        shoot("analysis-income-dark")
         compose.onNodeWithText("Plan").performClick()
         shoot("planning-dark")
         compose.onNodeWithText("Ajustes").performClick()
