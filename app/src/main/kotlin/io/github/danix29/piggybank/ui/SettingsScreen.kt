@@ -238,7 +238,7 @@ private fun UpdateSection() {
 private fun SyncSection() {
     val context = LocalContext.current
     val app = context.piggy
-    val waiting by app.database.dao().observeOutboxSize().collectAsStateWithLifecycle(0)
+    val waiting by remember(app) { app.database.dao().observeOutboxSize() }.collectAsStateWithLifecycle(0)
     Section("Sincronización") {
         if (!app.bridge.isPaired) {
             Muted("Sin conectar. Se configura desde el PC con el móvil por USB.")

@@ -47,8 +47,9 @@ private val dayName = DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM yyyy", SPAN
 fun MovementsScreen(state: UiState, onOpen: (Long) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val days = remember(state, query) {
+        val wanted = query.trim().lowercase()
         state.movements.filter {
-            query.isBlank() || query.trim().lowercase() in "${it.concept} ${it.category.label} ${state.accountLabel(it.accountId)}".lowercase()
+            wanted.isEmpty() || wanted in "${it.concept} ${it.category.label} ${state.accountLabel(it.accountId)}".lowercase()
         }.groupBy { it.date(state.zone) }.toList()
     }
     LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 96.dp)) {

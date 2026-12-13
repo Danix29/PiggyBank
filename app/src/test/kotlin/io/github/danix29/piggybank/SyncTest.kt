@@ -51,17 +51,26 @@ class SyncTest {
     @Test fun `sends each change once and only what is needed`() = runBlocking {
         buy()
         val sent = mutableListOf<Change>()
-        assertTrue(sendPending(dao, zone) { sent += it })
+        assertTrue(sendPending(db, zone) { sent += it })
         val change = sent.single()
         assertEquals(listOf("2026-12-13", "CAFE EJEMPLO", "Comida/Ocio", "Gasto", "B100"), listOf(change.date, change.concept, change.category, change.type, change.account))
         assertEquals(-150, change.amountMinor)
-        sendPending(dao, zone) { error("nothing left to send") }
+        sendPending(db, zone) { error("nothing left to send") }
         Unit
+    }
+
+    @Test fun `a long queue goes out in order and in batches`() = runBlocking {
+        repeat(450) { ledger.addManual(-1L - it, "Pago $it", Category.OTHER, "b100", noon) }
+        val batches = mutableListOf<List<Change>>()
+        sendPending(db, zone) { batches += it }
+        assertEquals(listOf(200, 200, 50), batches.map { it.size })
+        assertEquals((1..450L).map { -it }, batches.flatten().map { it.amountMinor })
+        assertFalse(dao.hasOutbox())
     }
 
     @Test fun `a failed send keeps everything queued`() = runBlocking {
         buy()
-        runCatching { sendPending(dao, zone) { throw java.io.IOException() } }
+        runCatching { sendPending(db, zone) { throw java.io.IOException() } }
         assertEquals(1, dao.outbox(10).size)
     }
 
@@ -69,7 +78,7 @@ class SyncTest {
         buy()
         val id = dao.movements().single().id
         val categories = mutableListOf<String>()
-        sendPending(dao, zone) { batch ->
+        sendPending(db, zone) { batch ->
             categories += batch.single().category
             if (categories.size == 1) ledger.setCategory(id, Category.ONLINE)
         }
@@ -79,7 +88,7 @@ class SyncTest {
     @Test fun `deletion travels without details`() = runBlocking {
         buy()
         ledger.delete(dao.movements().single().id)
-        sendPending(dao, zone) { assertTrue(it.single().deleted); assertEquals("", it.single().concept) }
+        sendPending(db, zone) { assertTrue(it.single().deleted); assertEquals("", it.single().concept) }
         Unit
     }
 
@@ -87,7 +96,7 @@ class SyncTest {
         ledger.ingest(RawNotice(Source.B100, "a", "", "Devolución de 3,00 € de TIENDA", noon))
         ledger.ingest(RawNotice(Source.B100, "b", "", "Transferencia recibida de 9,00 €", noon))
         val types = mutableMapOf<Long, String>()
-        sendPending(dao, zone) { all -> all.forEach { types[it.amountMinor] = it.type } }
+        sendPending(db, zone) { all -> all.forEach { types[it.amountMinor] = it.type } }
         assertEquals(mapOf(300L to "Gasto", 900L to "Ingreso"), types)
     }
 

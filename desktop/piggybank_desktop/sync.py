@@ -50,6 +50,7 @@ def apply_changes(sheet: Any, changes: Sequence[Change], config: Config) -> dict
     models = {(kind, row % 2): row for row, kind in filled.items()}
     next_row = max(filled, default=first - 1) + 1
     expected = _cents(rows)
+    date_format = sheet.Cells(first, DATE).NumberFormatLocal
     done = {"added": 0, "updated": 0, "removed": 0}
 
     for change in changes:
@@ -73,7 +74,7 @@ def apply_changes(sheet: Any, changes: Sequence[Change], config: Config) -> dict
             _dress(sheet, row, models.get((change.type, row % 2)))
         filled[row] = change.type
         models.setdefault((change.type, row % 2), row)
-        _write(sheet, row, change, config)
+        _write(sheet, row, change, config, date_format)
         expected += change.amount_minor - old
 
     if _cents(read_rows(sheet, first)) != expected:
@@ -94,20 +95,16 @@ def _dress(sheet: Any, row: int, model: int | None) -> None:
         sheet.Cells(row, NOTES).Formula = notes
 
 
-def _write(sheet: Any, row: int, change: Change, config: Config) -> None:
-    """Notes are left alone: they belong to the user."""
+def _write(sheet: Any, row: int, change: Change, config: Config, date_format: str) -> None:
+    """Two blocks instead of ten cells, around the notes, which belong to the user."""
     amount = change.amount_minor / 100
-    sheet.Cells(row, DATE).Value = excel_day(change.date)
-    sheet.Cells(row, DATE).NumberFormatLocal = sheet.Cells(config.first_row, DATE).NumberFormatLocal
-    sheet.Cells(row, ICON).Value = config.icons.get(change.category, "")
-    sheet.Cells(row, CONCEPT).Value = _text(change.concept)
-    sheet.Cells(row, CATEGORY).Value = _text(config.labels.get(change.category, change.category))
-    sheet.Cells(row, TYPE).Value = _text(change.type)
-    sheet.Cells(row, AMOUNT).Value = amount
-    sheet.Cells(row, INTERNAL).Value = "SI" if change.internal else "NO"
-    sheet.Cells(row, WEIGHT).Value = "▮" * max(1, round(abs(amount) / _EURO_PER_BAR))
-    sheet.Cells(row, ACCOUNT).Value = _text(change.account)
-    sheet.Cells(row, UID).Value = _text(change.uid)
+    sheet.Range(sheet.Cells(row, DATE), sheet.Cells(row, WEIGHT)).Value = ((
+        excel_day(change.date), config.icons.get(change.category, ""), _text(change.concept),
+        _text(config.labels.get(change.category, change.category)), _text(change.type), amount,
+        "SI" if change.internal else "NO", "▮" * max(1, round(abs(amount) / _EURO_PER_BAR)),
+    ),)
+    sheet.Range(sheet.Cells(row, ACCOUNT), sheet.Cells(row, UID)).Value = ((_text(change.account), _text(change.uid)),)
+    sheet.Cells(row, DATE).NumberFormatLocal = date_format
 
 
 def sync(config: Config, bridge: Bridge) -> dict[str, int]:

@@ -40,6 +40,7 @@ fun niceCeiling(maxMinor: Long): Long {
     var step = 10_00L
     while (true) {
         for (factor in longArrayOf(1, 2, 5)) if (maxMinor <= step * factor) return step * factor
+        if (step > Long.MAX_VALUE / 50) return maxMinor
         step *= 10
     }
 }

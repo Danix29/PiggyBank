@@ -10,9 +10,10 @@ const sha = (text) => createHash('sha256').update(text).digest();
 const source = readFileSync(new URL('./Code.gs', import.meta.url), 'utf8')
   .replace('__SECRET_SHA256__', sha(SECRET).toString('hex'));
 
-function start({ code = source, broken = false } = {}) {
+function start({ code = source, broken = false, grid = 1000 } = {}) {
   const sheets = new Map();
   const written = [];
+  const calls = [];
   const store = (value) => {
     written.push(value);
     if (typeof value === 'string' && value.startsWith("'")) return value.slice(1);
@@ -21,11 +22,13 @@ function start({ code = source, broken = false } = {}) {
   };
   const makeSheet = () => {
     const rows = [];
+    let maxRows = grid;
     return {
+      getMaxRows: () => maxRows, insertRowsAfter: (_, n) => { maxRows += n; },
       rows, getLastRow: () => rows.length, setFrozenRows() {}, appendRow: (row) => rows.push(row.map(store)),
       getRange: (r, c, n, w) => ({
         getValues: () => rows.slice(r - 1, r - 1 + n).map((row) => row.slice(c - 1, c - 1 + w)),
-        setValues: (values) => values.forEach((row, i) => { rows[r - 1 + i] = row.map(store); }),
+        setValues: (values) => { calls.push(n); if (r + n - 1 > maxRows) throw new Error('out of the grid'); values.forEach((row, i) => { rows[r - 1 + i] = row.map(store); }); },
       }),
     };
   };
@@ -41,7 +44,7 @@ function start({ code = source, broken = false } = {}) {
   });
   vm.runInContext(code, context);
   const post = (body) => context.doPost({ postData: { contents: typeof body === 'string' ? body : JSON.stringify(body) } });
-  return { post, call: (action, rest) => post({ secret: SECRET, action, ...rest }), rows: () => sheets.get('Movimientos')?.rows ?? [], written };
+  return { post, call: (action, rest) => post({ secret: SECRET, action, ...rest }), rows: () => sheets.get('Movimientos')?.rows ?? [], written, calls };
 }
 
 const change = (uid, rest = {}) => ({
@@ -63,6 +66,23 @@ test('sending the same change twice keeps one row', () => {
   call('push', { changes: [change('a'), change('a')] });
   call('push', { changes: [change('a')] });
   assert.equal(rows().length, 2);
+});
+
+test('new rows are written together, also past the end of the grid', () => {
+  const { call, rows, calls } = start({ grid: 120 });
+  const batch = (from) => Array.from({ length: 100 }, (_, i) => change(`n${from + i}`, { amountMinor: from + i }));
+  assert.equal(call('push', { changes: batch(0) }).ok, true);
+  assert.equal(call('push', { changes: batch(100) }).ok, true);
+  assert.deepEqual(calls, [100, 100]);
+  assert.equal(rows().length, 201);
+  assert.deepEqual(call('pull', { since: 0 }).changes.map((c) => c.amountMinor), Array.from({ length: 200 }, (_, i) => i));
+});
+
+test('a movement created and corrected in the same batch keeps the correction', () => {
+  const { call, rows } = start();
+  call('push', { changes: [change('old')] });
+  call('push', { changes: [change('a'), change('b'), change('a', { changedAt: 2, concept: 'Bien' }), change('old', { changedAt: 2, concept: 'Mejor' })] });
+  assert.deepEqual(rows().slice(1).map((row) => [row[0], row[4]]), [['old', 'Mejor'], ['a', 'Bien'], ['b', 'Tienda']]);
 });
 
 test('a late older change does not overwrite a newer one', () => {

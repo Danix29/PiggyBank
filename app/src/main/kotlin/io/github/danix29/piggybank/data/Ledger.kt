@@ -231,9 +231,10 @@ class Ledger(
     }
 
     /** The correction is remembered for the next purchases in the same shop. */
-    suspend fun setCategory(id: Long, category: Category) {
-        edit(id) { it.copy(category = category, categoryByUser = true) }
-        val movement = dao.movement(id) ?: return
+    suspend fun setCategory(id: Long, category: Category) = change {
+        val movement = dao.movement(id) ?: return@change
+        dao.updateMovement(movement.copy(category = category, categoryByUser = true))
+        settle(id)
         val key = ruleKey(movement.concept, movement.kind)
         if (key.isNotEmpty()) dao.putRule(RuleEntity(key, category))
     }
