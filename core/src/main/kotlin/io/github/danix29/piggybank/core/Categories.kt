@@ -12,6 +12,12 @@ enum class Category(val label: String, val icon: String, val internal: Boolean =
     SUBSCRIPTIONS("Suscripciones", "💳"),
     GAMING("Gaming", "🎮"),
     UNIVERSITY("Universidad", "🎓"),
+    TRAVEL("Viajes", "🧳"),
+    CLOTHES("Ropa", "👕"),
+    HEALTH("Salud y cuidado", "💊"),
+    GIFTS("Regalos", "🎁"),
+    HOBBIES("Aficiones", "🃏"),
+    SALARY("Nómina", "💼"),
     BIZUM("Bizum", "🔄"),
     TRANSFER("Transferencias (otros)", "💸"),
     SAVINGS("Ahorro (traspaso interno)", "🏦", internal = true),
@@ -19,15 +25,30 @@ enum class Category(val label: String, val icon: String, val internal: Boolean =
     OTHER("Otros", "📦"),
 }
 
+private val emptyReason = Regex("""^(?:sin concepto|bizum (?:de|a) .*|\W*)$""")
+
+/** What the sender wrote: "Bizum de Ana - cena" is "cena". Empty when it says nothing. */
+private fun bizumReason(concept: String): String =
+    concept.substringAfter(" - ", "").trim().takeUnless { emptyReason.matches(it.folded()) }.orEmpty()
+
+/** Key under which a correction is remembered; empty when there is nothing to learn from. */
+fun ruleKey(concept: String, kind: Kind): String {
+    if (kind != Kind.BIZUM) return merchantKey(concept)
+    val reason = merchantKey(bizumReason(concept))
+    return if (reason.isEmpty()) "" else "bizum: $reason"
+}
+
 class Categorizer(private val rules: Map<String, Category>) {
-    /** Order: Bizum, learned rule, internal movement, transfer, keyword, other. */
+    /** Order: learned rule, internal movement, transfer, keyword, other. A Bizum is read by its description. */
     fun categorize(concept: String, kind: Kind): Category {
-        if (kind == Kind.BIZUM) return Category.BIZUM
-        learned(merchantKey(concept))?.let { return it }
-        val text = concept.folded()
+        val key = ruleKey(concept, kind)
+        if (kind == Kind.BIZUM && key.isEmpty()) return Category.BIZUM
+        learned(key)?.let { return it }
+        val text = (if (kind == Kind.BIZUM) bizumReason(concept) else concept).folded()
         val found = patterns.entries.firstOrNull { (_, pattern) -> pattern.containsMatchIn(text) }?.key
         return when {
-            found?.internal == true -> found
+            kind == Kind.BIZUM -> found?.takeUnless { it.internal } ?: Category.BIZUM
+            found?.internal == true || found == Category.SALARY -> found
             kind == Kind.TRANSFER -> Category.TRANSFER
             else -> found ?: Category.OTHER
         }
@@ -48,13 +69,19 @@ class Categorizer(private val rules: Map<String, Category>) {
         val patterns: Map<Category, Regex> = linkedMapOf(
             Category.SAVINGS to "move to save|off to save|health[_ ]saving",
             Category.INVESTMENT to "aportacion(?: periodica)?|plan de pensiones|fondo de inversion",
+            Category.SALARY to "nomina|salario|sueldo",
+            Category.GIFTS to "regalos?|cumple|cumpleanos|floristeria|flor|flores|navidad|reyes",
+            Category.TRAVEL to "hotel|hoteles|hostal|booking|airbnb|trip|vuelos?|avion|viajes?|ryanair|iberia|vueling|easyjet|edreams|rumbo|hostelworld|maletas?",
             Category.GROCERIES to "mercadona|carrefour|lidl|aldi|dia|alcampo|ahorramas|eroski|consum|hipercor|supermercados?|super",
-            Category.TRANSPORT to "repsol|cepsa|moeve|galp|shell|bp|ballenoil|plenoil|petroprix|gasolinera|parking|aparcamiento|renfe|metro|emt|uber|cabify|bolt|taxi|autopista|itv",
+            Category.TRANSPORT to "coche|gasolina|gasoil|diesel|norauto|taller|peaje|repsol|cepsa|moeve|galp|shell|bp|ballenoil|plenoil|petroprix|gasolinera|parking|aparcamiento|renfe|metro|emt|uber|cabify|bolt|taxi|autopista|itv",
             Category.SUBSCRIPTIONS to "spotify|netflix|hbo|disney|youtube|icloud|google one|openai|chatgpt|anthropic|claude|github|patreon",
-            Category.GAMING to "steam|steamgames|playstation|nintendo|xbox|epic games|riot|blizzard|instant gaming",
-            Category.ONLINE to "amazon|amzn|aliexpress|ebay|zalando|shein|temu|pccomponentes|vinted|wallapop|paypal",
+            Category.GAMING to "server|servidor|minecraft|g2a|kinguin|instant gaming|steam|steamgames|playstation|nintendo|xbox|epic games|riot|blizzard",
+            Category.ONLINE to "amazon|amzn|aliexpress|ebay|zalando|temu|pccomponentes|vinted|wallapop|paypal",
             Category.UNIVERSITY to "universidad|uah",
-            Category.FOOD to "restaurante|cafeteria|cafe|bar|burger|mcdonalds?|kfc|telepizza|dominos|glovo|just eat|cines?|cinesa|pizzeria|kebab|cerveceria",
+            Category.CLOTHES to "zara|bershka|stradivarius|primark|springfield|mango|ropa|zapatillas|h m|h&m|new yorker|jd|womensecret|shein|uniqlo",
+            Category.HEALTH to "farmacia|barber|barberia|peluqueria|dentista|optica|fisio|clinica|gafas|lentillas",
+            Category.HOBBIES to "cartas|cartitas|comics?|cardtrader|mundicomic|dnd",
+            Category.FOOD to "cena|cenita|comida|desayuno|almuerzo|pizzas?|cervezas?|cerve|copas|barbacoa|bbq|paella|ramen|patatas|palomitas|helado|churros|bebidas?|taco|tacos|kebabs?|pasteleria|churreria|restaurante|cafeteria|cafe|bar|burger|mcdonalds?|kfc|telepizza|dominos|glovo|just eat|cines?|cinesa|pizzeria|kebab|cerveceria",
         ).mapValues { (_, words) -> Regex("""(?<![\p{L}\d])(?:$words)(?!\p{L})""") }
     }
 }

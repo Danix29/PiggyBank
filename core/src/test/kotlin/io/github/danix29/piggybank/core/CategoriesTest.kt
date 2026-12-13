@@ -49,9 +49,47 @@ class CategoriesTest {
         assertEquals(Category.OTHER, rules.categorize("TIENDA NORTE", Kind.CARD))
     }
 
-    @Test fun `bizum and transfers use their kind`() {
-        assertEquals(Category.BIZUM, plain.categorize("Bizum de A - mercadona", Kind.BIZUM))
+    private fun bizum(reason: String, categorizer: Categorizer = plain) = categorizer.categorize("Bizum de Ana - $reason", Kind.BIZUM)
+
+    @Test fun `bizum uses its description`() {
+        val expected = mapOf(
+            "gasolina" to Category.TRANSPORT, "Coche" to Category.TRANSPORT, "cena" to Category.FOOD, "Pizzas" to Category.FOOD,
+            "cerveza" to Category.FOOD, "cine" to Category.FOOD, "Hotel Tokyo" to Category.TRAVEL, "vuelos japon" to Category.TRAVEL,
+            "regalo papa" to Category.GIFTS, "cumpleaños" to Category.GIFTS, "server" to Category.GAMING, "cartas" to Category.HOBBIES,
+        )
+        expected.forEach { (reason, category) -> assertEquals(reason, category, bizum(reason)) }
+        assertEquals(Category.GIFTS, plain.categorize("INGRESO BIZUM - regalo", Kind.BIZUM))
+    }
+
+    @Test fun `bizum without a useful description stays as bizum`() {
+        listOf("", ".", "Sin concepto", "Bizum de Ana", "jajaja").forEach { assertEquals(it, Category.BIZUM, bizum(it)) }
+        assertEquals("the person is not the reason", Category.BIZUM, plain.categorize("Bizum de Coche Cena", Kind.BIZUM))
+    }
+
+    @Test fun `corrected description is remembered apart from shops`() {
+        val key = ruleKey("Bizum de Ana - Rincón", Kind.BIZUM)
+        val rules = Categorizer(mapOf(key to Category.FOOD))
+        assertEquals(Category.FOOD, rules.categorize("Bizum a Luis - rincon", Kind.BIZUM))
+        assertEquals(Category.OTHER, rules.categorize("RINCON", Kind.CARD))
+        assertEquals("", ruleKey("Bizum de Ana", Kind.BIZUM))
+        assertEquals("", ruleKey("PAGO BIZUM - .", Kind.BIZUM))
+    }
+
+    @Test fun `new categories recognize common shops`() {
+        val expected = mapOf(
+            "Hotel at Booking.com Amsterdam" to Category.TRAVEL, "RYANAIR" to Category.TRAVEL, "ZARA 123" to Category.CLOTHES,
+            "FARMACIA SOL" to Category.HEALTH, "BARBER SHOP" to Category.HEALTH, "FLORISTERIA LUNA" to Category.GIFTS,
+        )
+        expected.forEach { (shop, category) -> assertEquals(shop, category, plain.categorize(shop, Kind.CARD)) }
+    }
+
+    @Test fun `transfers use their kind`() {
         assertEquals(Category.TRANSFER, plain.categorize("EMPRESA", Kind.TRANSFER))
+    }
+
+    @Test fun `salary is told apart from other transfers`() {
+        assertEquals(Category.SALARY, plain.categorize("Nómina diciembre", Kind.TRANSFER))
+        assertEquals(Category.SALARY, learned("COLEGIO EJEMPLO MADRID, S.L" to Category.SALARY).categorize("COLEGIO EJEMPLO", Kind.TRANSFER))
     }
 
     @Test fun `unknown shop is other`() = assertEquals(Category.OTHER, plain.categorize("XYZ", Kind.CARD))

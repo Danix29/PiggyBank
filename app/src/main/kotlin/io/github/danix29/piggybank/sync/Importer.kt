@@ -5,7 +5,7 @@ import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Frequency
 import io.github.danix29.piggybank.core.Kind
 import io.github.danix29.piggybank.core.isSameShop
-import io.github.danix29.piggybank.core.merchantKey
+import io.github.danix29.piggybank.core.ruleKey
 import io.github.danix29.piggybank.data.AccountEntity
 import io.github.danix29.piggybank.data.Ledger
 import io.github.danix29.piggybank.data.MovementEntity
@@ -54,6 +54,8 @@ data class ImportFile(
     val recurring: List<ImportedRecurring> = emptyList(),
     val accounts: List<ImportedAccount> = emptyList(),
     val bridge: BridgeAddress? = null,
+    /** The PC has reviewed the categories: they replace the ones of movements already imported. */
+    val replaceCategories: Boolean = false,
 ) {
     companion object {
         const val NAME = "piggybank-import.json"
@@ -74,6 +76,8 @@ data class ImportFile(
 
 private fun categoryOf(label: String) = Category.entries.find { it.label == label }
 
+private val generic = setOf(Category.OTHER, Category.BIZUM, Category.TRANSFER)
+
 class Importer(private val db: PiggyDatabase, private val ledger: Ledger, private val zone: ZoneId = ZoneId.systemDefault()) {
     private val dao = db.dao()
 
@@ -81,7 +85,8 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
     suspend fun run(file: ImportFile): Int {
         val added = db.withTransaction {
             file.accounts.forEach { dao.putAccount(AccountEntity(it.id, it.label, it.openingMinor, it.openingAt)) }
-            learn(file.movements)
+            learn(file.movements, file.replaceCategories)
+            if (file.replaceCategories) replaceCategories(file.movements)
             addRecurring(file.recurring)
             addMovements(file.movements)
         }
@@ -131,15 +136,21 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
         category = categoryOf(category)!!, categoryByUser = true, fixed = true, imported = true,
     )
 
-    /** The generic category teaches nothing: it usually means the shop was never classified. */
-    private suspend fun learn(movements: List<ImportedMovement>) {
-        val known = dao.rules().map { it.merchantKey }.toSet()
-        movements.filter { it.kind != Kind.BIZUM && it.amountMinor < 0 }
-            .groupBy({ merchantKey(it.concept) }, { categoryOf(it.category)!! })
+    /** The workbook already has them, so nothing is queued for synchronization. */
+    private suspend fun replaceCategories(incoming: List<ImportedMovement>) = incoming.forEach { item ->
+        val movement = dao.movementByUid(item.uid) ?: return@forEach
+        val category = categoryOf(item.category)!!
+        if (movement.category != category && movement.transferId == null) dao.updateMovement(movement.copy(category = category, categoryByUser = true))
+    }
+
+    /** The generic categories teach nothing: they usually mean that it was never classified. */
+    private suspend fun learn(movements: List<ImportedMovement>, replace: Boolean) {
+        val known = if (replace) emptySet() else dao.rules().map { it.merchantKey }.toSet()
+        movements.groupBy({ ruleKey(it.concept, it.kind) }, { categoryOf(it.category)!! })
             .filterKeys { it.isNotEmpty() && it !in known }
             .forEach { (key, categories) ->
                 val usual = categories.groupingBy { it }.eachCount().maxBy { it.value }.key
-                if (usual != Category.OTHER) dao.putRule(RuleEntity(key, usual))
+                if (usual !in generic) dao.putRule(RuleEntity(key, usual))
             }
     }
 }

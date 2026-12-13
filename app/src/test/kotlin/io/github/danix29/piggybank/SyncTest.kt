@@ -149,6 +149,14 @@ class SyncTest {
         assertEquals(null, recurring("Gimnasio", due = "31/01/2027"))
     }
 
+    @Test fun `reviewed categories replace the old ones and their rules`() = runBlocking {
+        importer.run(file(item("x1", "2026-01-05", category = "Compras online")))
+        assertEquals(0, importer.run(file(item("x1", "2026-01-05", category = "Viajes"), extra = ""","replaceCategories":true""")))
+        assertEquals(Category.TRAVEL, dao.movements().single().category)
+        assertEquals(Category.TRAVEL, dao.rules().single().category)
+        assertTrue(dao.outbox(10).isEmpty())
+    }
+
     @Test fun `unknown data is refused as a whole`() {
         assertEquals(null, ImportFile.parse("{}"))
         assertEquals(null, ImportFile.parse("""{"version":2,"movements":[]}"""))
