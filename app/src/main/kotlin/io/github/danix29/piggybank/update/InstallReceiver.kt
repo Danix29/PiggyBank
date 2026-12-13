@@ -30,7 +30,7 @@ class InstallReceiver : BroadcastReceiver() {
                 context.piggy.alerts.show(Alerts.SYSTEM, "update", "Actualización lista", "Toca para instalarla.", confirm)
                 runCatching { context.startActivity(confirm) }
             }
-            else -> context.piggy.updater.fail("Android no ha podido instalar la actualización.")
+            else -> context.piggy.updater.fail("Android no ha aceptado la instalación. Prueba con el botón.")
         }
     }
 
