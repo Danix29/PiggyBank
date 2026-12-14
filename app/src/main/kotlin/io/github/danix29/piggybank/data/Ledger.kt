@@ -3,6 +3,9 @@ package io.github.danix29.piggybank.data
 import androidx.room.withTransaction
 import io.github.danix29.piggybank.WorkHints
 import io.github.danix29.piggybank.core.Alias
+import io.github.danix29.piggybank.core.AssetName
+import io.github.danix29.piggybank.core.AssetRule
+import io.github.danix29.piggybank.core.AssetType
 import io.github.danix29.piggybank.core.Categorizer
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Deduplicator
@@ -14,13 +17,18 @@ import io.github.danix29.piggybank.core.Notice
 import io.github.danix29.piggybank.core.NoticeParser
 import io.github.danix29.piggybank.core.ParseResult
 import io.github.danix29.piggybank.core.Parsed
+import io.github.danix29.piggybank.core.Quote
 import io.github.danix29.piggybank.core.Reason
 import io.github.danix29.piggybank.core.Repost
 import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.core.Statement
 import io.github.danix29.piggybank.core.StatementRow
+import io.github.danix29.piggybank.core.estimateUnits
 import io.github.danix29.piggybank.core.following
+import io.github.danix29.piggybank.core.isPrice
+import io.github.danix29.piggybank.core.matchAsset
 import io.github.danix29.piggybank.core.matchesCharge
+import io.github.danix29.piggybank.core.merchantKey
 import io.github.danix29.piggybank.core.ruleKey
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -29,6 +37,23 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 data class RawNotice(val source: Source, val key: String, val title: String, val text: String, val originAt: Long)
+
+/**
+ * What the user typed about an investment. A null figure is unknown and is worked out from the contributions.
+ * [unitsExact] means that the units were copied from the broker.
+ */
+data class AssetDraft(
+    val name: String,
+    val type: AssetType,
+    val accountId: String? = null,
+    val isin: String? = null,
+    val symbol: String? = null,
+    val quote: Quote? = null,
+    val investedMinor: Long? = null,
+    val units: Double? = null,
+    val unitsExact: Boolean = false,
+    val manualValueMinor: Long? = null,
+)
 
 data class StatementResult(val added: Int, val known: Int)
 
@@ -74,6 +99,25 @@ class Ledger(
         if (ids.isNotEmpty()) onChange()
     }
 
+    /** Every change of a movement goes through here, so its investment always adds up. */
+    suspend fun put(movement: MovementEntity) {
+        val before = dao.movement(movement.id)
+        dao.updateMovement(movement)
+        recount(before, movement)
+    }
+
+    private suspend fun recount(before: MovementEntity?, after: MovementEntity?) {
+        fun share(m: MovementEntity?) = m?.assetId?.let { Triple(it, m.contributedMinor, m.at) }
+        if (share(before) == share(after)) return
+        before?.let { contribute(it, -it.contributedMinor) }
+        after?.let { contribute(it, it.contributedMinor) }
+    }
+
+    private suspend fun contribute(movement: MovementEntity, minor: Long) {
+        val asset = movement.assetId?.let { dao.asset(it) } ?: return
+        dao.updateAsset(asset.contributed(minor, movement.at))
+    }
+
     private suspend fun process(id: Long) {
         val notice = dao.notice(id)?.takeIf { it.status == NoticeStatus.PENDING } ?: return
         val result = runCatching { NoticeParser.parse(Notice(notice.source, notice.title, notice.text, notice.originAt)) }
@@ -108,7 +152,7 @@ class Ledger(
 
     private suspend fun link(id: Long, other: Long) {
         val movement = dao.movement(id) ?: return
-        dao.updateMovement(movement.copy(transferId = other, category = Category.SAVINGS))
+        put(movement.copy(transferId = other, category = Category.SAVINGS))
         settle(id)
     }
 
@@ -151,12 +195,12 @@ class Ledger(
         val accountId = parts.firstNotNullOfOrNull { it.accountId } ?: movement.accountId
         val last4 = parts.firstNotNullOfOrNull { it.cardLast4 }
         if (movement.fixed) {
-            dao.updateMovement(movement.copy(accountId = movement.accountId ?: accountId, cardLast4 = last4))
+            put(movement.copy(accountId = movement.accountId ?: accountId, cardLast4 = last4))
             return
         }
         val concept = parts.firstOrNull { it.concept.isNotEmpty() }?.concept.orEmpty()
         val keepCategory = movement.categoryByUser || movement.transferId != null
-        dao.updateMovement(
+        put(
             movement.copy(
                 amountMinor = main.amountMinor, currency = main.currency, concept = concept, kind = main.kind,
                 at = parts.minOf { it.at }, accountId = accountId, cardLast4 = last4,
@@ -166,9 +210,22 @@ class Ledger(
         )
     }
 
-    /** Last step of every change: match its recurring payment and queue it for synchronization. */
+    /** Finds the investment of a movement, knowing what the user decided before. */
+    private suspend fun assetFinder(): (MovementEntity) -> Long? {
+        val assets = dao.assets().map { AssetName(it.id, it.name, it.isin, it.accountId) }
+        if (assets.isEmpty()) return { null }
+        val rules = dao.assetRules().map { AssetRule(it.accountId, it.merchantKey, it.assetId) }
+        return { if (it.category == Category.INVESTMENT) matchAsset(it.concept, it.accountId, assets, rules) else null }
+    }
+
+    /** Last step of every change: match its investment and its recurring payment, and queue it for synchronization. */
     private suspend fun settle(id: Long) {
         var movement = dao.movement(id) ?: return
+        val assetId = if (movement.category == Category.INVESTMENT) movement.assetId ?: assetFinder()(movement) else null
+        if (assetId != movement.assetId) {
+            movement = movement.copy(assetId = assetId)
+            put(movement)
+        }
         if (!movement.pending && !movement.imported && movement.recurringId == null && movement.transferId == null) {
             val payment = dao.recurring().firstOrNull {
                 matchesCharge(it.toCore(), movement.concept, movement.amountMinor, movement.accountId, movement.date(zone))
@@ -176,7 +233,7 @@ class Ledger(
             if (payment != null) {
                 dao.putRecurring(payment.copy(nextDueDay = payment.toCore().following().toEpochDay()))
                 movement = movement.copy(recurringId = payment.id)
-                dao.updateMovement(movement)
+                put(movement)
             }
         }
         enqueue(listOf(movement))
@@ -195,14 +252,14 @@ class Ledger(
     }
 
     private suspend fun edit(id: Long, transform: (MovementEntity) -> MovementEntity) = change {
-        dao.movement(id)?.let { dao.updateMovement(transform(it)); settle(id) }
+        dao.movement(id)?.let { put(transform(it)); settle(id) }
     }
 
     suspend fun resolveReview(id: Long, same: Boolean) = change {
         val doubt = dao.movement(id) ?: return@change
         val target = doubt.reviewOf?.let { dao.movement(it) }
         if (!same || target == null) {
-            dao.updateMovement(doubt.copy(reviewOf = null, reviewReason = null))
+            put(doubt.copy(reviewOf = null, reviewReason = null))
             settle(id)
             return@change
         }
@@ -214,7 +271,7 @@ class Ledger(
             dao.parts(id).forEach { dao.updatePart(it.copy(movementId = target.id)) }
         }
         dao.moveNotices(id, target.id)
-        dao.reviewsOf(id).forEach { dao.updateMovement(it.copy(reviewOf = target.id)) }
+        dao.reviewsOf(id).forEach { put(it.copy(reviewOf = target.id)) }
         remove(doubt)
         derive(target.id)
         settle(target.id)
@@ -237,7 +294,7 @@ class Ledger(
         val first = dao.movement(id) ?: return@change
         listOfNotNull(first, first.transferId?.let { dao.movement(it) }).forEach {
             val category = categorizer().categorize(it.concept, it.kind)
-            dao.updateMovement(it.copy(transferId = null, category = category))
+            put(it.copy(transferId = null, category = category))
             settle(it.id)
         }
     }
@@ -249,7 +306,7 @@ class Ledger(
     /** The correction is remembered for the next purchases in the same shop. */
     suspend fun setCategory(id: Long, category: Category) = change {
         val movement = dao.movement(id) ?: return@change
-        dao.updateMovement(movement.copy(category = category, categoryByUser = true))
+        put(movement.copy(category = category, categoryByUser = true))
         settle(id)
         val key = ruleKey(movement.concept, movement.kind)
         if (key.isNotEmpty()) dao.putRule(RuleEntity(key, category))
@@ -273,14 +330,15 @@ class Ledger(
     suspend fun delete(id: Long) = change {
         val movement = dao.movement(id) ?: return@change
         dao.moveNotices(id, null)
-        dao.reviewsOf(id).forEach { dao.updateMovement(it.copy(reviewOf = null, reviewReason = null)); settle(it.id) }
-        movement.transferId?.let { dao.movement(it) }?.let { dao.updateMovement(it.copy(transferId = null)); settle(it.id) }
+        dao.reviewsOf(id).forEach { put(it.copy(reviewOf = null, reviewReason = null)); settle(it.id) }
+        movement.transferId?.let { dao.movement(it) }?.let { put(it.copy(transferId = null)); settle(it.id) }
         dao.deleteParts(id)
         remove(movement)
     }
 
     private suspend fun remove(movement: MovementEntity) {
         dao.deleteMovement(movement)
+        recount(movement, null)
         enqueue(listOf(movement), deleted = true)
     }
 
@@ -288,7 +346,7 @@ class Ledger(
     suspend fun adopt(id: Long, uid: String) {
         val movement = dao.movement(id) ?: return
         dao.forgetOutbox(movement.uid)
-        dao.updateMovement(movement.copy(uid = uid))
+        put(movement.copy(uid = uid))
         settle(id)
     }
 
@@ -311,14 +369,16 @@ class Ledger(
         // Exact dates first, so a payment of the day before does not take the place of another.
         val unmatched = statement.rows.filter { take(it, 0) == null }.filter { take(it, 3) == null }
         val categorizer = categorizer()
+        val findAsset = assetFinder()
         val new = unmatched.map { row ->
             MovementEntity(
                 uid = UUID.randomUUID().toString(), amountMinor = row.amountMinor, concept = row.concept, kind = row.kind,
                 at = row.date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli(), accountId = accountId,
                 category = categorizer.categorize(row.concept, row.kind), fixed = true, imported = true,
-            )
+            ).let { it.copy(assetId = findAsset(it)) }
         }
         dao.addMovements(new)
+        new.forEach { recount(null, it) }
         enqueue(new)
         val last = statement.lastBalance
         if (updateBalance && last != null) {
@@ -352,11 +412,81 @@ class Ledger(
     suspend fun removeAccount(id: String) = change {
         if (Source.entries.any { it.accountId == id }) return@change
         dao.movementsOfAccount(id).forEach {
-            dao.updateMovement(it.copy(accountId = null))
+            put(it.copy(accountId = null))
             settle(it.id)
         }
         dao.deleteRecurringOfAccount(id)
+        dao.forgetAccountOfAssets(id)
+        dao.deleteAssetRulesOfAccount(id)
         dao.deleteAccount(id)
+    }
+
+    /** Creates it without [id]. The [contributions] already stored are assigned to it. Returns its identity. */
+    suspend fun saveAsset(id: Long?, draft: AssetDraft, contributions: List<Long> = emptyList()): Long = db.withTransaction {
+        val old = id?.let { dao.asset(it) }
+        val asset = draft.applyTo(old, if (old == null) 0 else dao.movementsOfAsset(old.id).sumOf { it.contributedMinor })
+        val saved = if (old == null) dao.addAsset(asset) else old.id.also { dao.updateAsset(asset) }
+        assign(contributions, saved)
+        saved
+    }
+
+    /** A figure that changes is a new starting point, like the balance of an account: earlier contributions are already inside. */
+    private fun AssetDraft.applyTo(old: AssetEntity?, contributed: Long): AssetEntity {
+        val samePrice = old != null && old.symbol == symbol
+        val price = quote?.price?.takeIf(::isPrice) ?: old?.lastPrice.takeIf { samePrice }
+        val invested = investedMinor ?: contributed
+        val investedAt = when {
+            investedMinor == null -> 0
+            old != null && investedMinor == old.investedMinor -> old.investedAt
+            else -> now()
+        }
+        val sameUnits = old != null && units != null && units == old.units && unitsExact != old.unitsEstimated && samePrice
+        val manual = manualValueMinor.takeIf { symbol == null }
+        val sameManual = old != null && old.symbol == null && manual == old.manualValueMinor
+        return AssetEntity(
+            id = old?.id ?: 0, name = name.trim(), type = type, accountId = accountId, isin = isin, symbol = symbol,
+            quoteCurrency = quote?.currency ?: old?.quoteCurrency.takeIf { samePrice } ?: EUR,
+            units = when {
+                symbol == null -> 0.0
+                // Estimated units follow the money, so correcting what was paid does not invent a gain or a loss.
+                sameUnits && !unitsExact && old!!.investedMinor > 0 -> units!! * invested.coerceAtLeast(0) / old.investedMinor
+                units != null && (unitsExact || sameUnits) -> units
+                else -> estimateUnits(invested, price)?.coerceAtLeast(0.0) ?: 0.0
+            },
+            unitsEstimated = units == null || !unitsExact,
+            unitsAt = if (sameUnits) old!!.unitsAt else if (units != null && unitsExact) now() else investedAt,
+            investedMinor = invested, investedAt = investedAt, lastPrice = price,
+            dayChangePct = if (quote != null) quote.dayChangePct else old?.dayChangePct.takeIf { samePrice },
+            priceAt = if (quote != null || (symbol == null && !sameManual)) now() else old?.priceAt.takeIf { samePrice } ?: 0,
+            manualValueMinor = manual,
+        )
+    }
+
+    /** With [remember] the next contributions of the same shop and account go to the same place. */
+    suspend fun assignContributions(ids: List<Long>, assetId: Long, remember: Boolean = true) = db.withTransaction { assign(ids, assetId, remember) }
+
+    private suspend fun assign(ids: List<Long>, assetId: Long, remember: Boolean = true) {
+        if (dao.asset(assetId) == null) return
+        ids.mapNotNull { dao.movement(it) }.filter { it.category == Category.INVESTMENT }.forEach {
+            put(it.copy(assetId = assetId))
+            val key = merchantKey(it.concept)
+            if (remember && key.isNotEmpty()) dao.putAssetRule(AssetRuleEntity(it.accountId.orEmpty(), key, assetId))
+        }
+    }
+
+    /** Its movements stay, without investment. */
+    suspend fun deleteAsset(id: Long) = db.withTransaction {
+        dao.forgetAsset(id)
+        dao.deleteAssetRules(id)
+        dao.deleteAsset(id)
+    }
+
+    /** [quotes] are by symbol. An asset edited meanwhile only takes the price of its own symbol. */
+    suspend fun applyQuotes(quotes: Map<String, Quote>) = db.withTransaction {
+        dao.assets().forEach { asset ->
+            val quote = quotes[asset.symbol] ?: return@forEach
+            if (isPrice(quote.price)) dao.updateAsset(asset.quoted(quote.copy(dayChangePct = quote.dayChangePct?.takeIf { it.isFinite() }), now()))
+        }
     }
 
     suspend fun setBudget(category: Category, limitMinor: Long?) = change {
