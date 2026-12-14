@@ -20,11 +20,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.danix29.piggybank.core.CHARGE_DAYS
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Frequency
+import io.github.danix29.piggybank.core.effectiveLimit
 import io.github.danix29.piggybank.core.merchantKey
 import io.github.danix29.piggybank.core.nextDate
 import io.github.danix29.piggybank.data.DismissedSuggestionEntity
@@ -53,8 +55,10 @@ fun PlanningScreen(state: UiState, act: Act) {
                 val late = today > due.plusDays(CHARGE_DAYS)
                 Panel(highlight = missing != null || late) {
                     Line(
-                        payment.name, "${payment.frequency.label} · ${due.short()} · ${state.accountLabel(payment.accountId)}",
-                        formatMoney(payment.amountMinor), onClick = { editing = payment },
+                        payment.name,
+                        listOfNotNull(payment.frequency.label, due.short(), state.accountLabel(payment.accountId), "Ingreso".takeIf { payment.income }, "En pausa".takeIf { payment.paused }).joinToString(" · "),
+                        (if (payment.income) "+" else "") + formatMoney(payment.amountMinor),
+                        if (payment.income) LocalMoneyColors.current.income else Color.Unspecified, onClick = { editing = payment },
                     )
                     if (missing != null) Text("Faltan ${formatMoney(missing.missingMinor)} en la cuenta.", color = LocalMoneyColors.current.warning)
                     if (payment.accountId !in state.balances) Muted("Pon el saldo de la cuenta en Ajustes para recibir alertas.")
@@ -69,6 +73,10 @@ fun PlanningScreen(state: UiState, act: Act) {
             }
             SecondaryButton("Añadir pago recurrente", onClick = { editing = blankRecurring() })
         }
+        PriceRises(state, act)
+        UpcomingSection(state)
+        ForecastSection(state)
+        SubscriptionsSection(state, act)
         if (state.suggestions.isNotEmpty()) {
             Section("Parecen recurrentes") {
                 state.suggestions.take(5).forEach { s ->
@@ -93,11 +101,15 @@ fun PlanningScreen(state: UiState, act: Act) {
             }
         }
         Section("Presupuestos del mes") {
+            BudgetOptions(state, act)
+            val rollover = state.budgetSettings.rollover
+            val lastMonth = remember(state) { state.summary(YearMonth.now(state.zone).minusMonths(1)).byCategory }
             Category.entries.filter { !it.internal }.sortedByDescending { state.budgets[it] ?: 0 }.forEach { category ->
-                val limit = state.budgets[category]
+                val own = state.budgets[category]
+                val limit = own?.let { effectiveLimit(it, lastMonth[category] ?: 0, rollover) }
                 val used = spent[category] ?: 0
                 Line(
-                    "${category.icon}  ${category.label}",
+                    "${category.icon}  ${category.label}", if (limit != null && limit != own) "Con ${formatMoney(limit - own!!)} del mes pasado" else null,
                     value = if (limit == null) "Sin límite" else "${formatMoney(used)} / ${formatMoney(limit)}",
                     valueColor = if (limit == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                     onClick = { budget = category },
@@ -117,7 +129,7 @@ private fun BudgetEditor(category: Category, limit: Long?, act: Act, onClose: ()
     Sheet(onClose) {
         Text("${category.icon}  ${category.label}", style = MaterialTheme.typography.titleLarge)
         AmountField(text, "Límite mensual") { text = it }
-        Muted("Te avisaré al llegar al 80 % y al 100 %.")
+        Muted("Te avisaré al llegar al porcentaje que elijas en los presupuestos y al 100 %.")
         Row {
             Button(enabled = minor != null, onClick = { act { setBudget(category, minor) }; onClose() }) { Text("Guardar") }
             if (limit != null) TextButton(onClick = { act { setBudget(category, null) }; onClose() }) { Text("Quitar límite") }
@@ -148,8 +160,12 @@ fun RecurringEditor(original: RecurringEntity, state: UiState, act: Act, onClose
     var account by rememberSaveable { mutableStateOf(original.accountId) }
     var frequency by rememberSaveable { mutableStateOf(original.frequency) }
     var date by rememberSaveable { mutableStateOf(LocalDate.ofEpochDay(original.nextDueDay).format(typedDate)) }
+    var income by rememberSaveable { mutableStateOf(original.income) }
+    var paused by rememberSaveable { mutableStateOf(original.paused) }
+    var end by rememberSaveable { mutableStateOf(original.endDay?.let { LocalDate.ofEpochDay(it).format(typedDate) }.orEmpty()) }
     val minor = parseTypedAmount(amount)?.takeIf { it > 0 }
     val day = parseTypedDate(date)
+    val endDay = parseTypedDate(end)
 
     Sheet(onClose) {
         Text(if (original.id == 0L) "Nuevo pago recurrente" else "Pago recurrente", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
@@ -158,18 +174,24 @@ fun RecurringEditor(original: RecurringEntity, state: UiState, act: Act, onClose
             supportingText = { Text("Usa el nombre que muestra tu banco para reconocer el cobro.") },
         )
         AmountField(amount, "Importe") { amount = it }
+        Toggle("Es un ingreso", "Una nómina o una renta que esperas. Nunca falta saldo por ella.", income) { income = it }
         Choices(Frequency.entries, frequency, { it.label }) { frequency = it }
         DateField(date, "Próximo cobro (día/mes/año)") { date = it }
+        OutlinedTextField(
+            end, { end = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Último cobro (opcional)") }, placeholder = { Text("día/mes/año") },
+            isError = end.isNotBlank() && endDay == null,
+        )
+        if (original.id != 0L) Toggle("En pausa", "No cuenta para las alertas ni se reconoce su cobro hasta que la reactives.", paused) { paused = it }
         Choices(groupAccounts(state.shownAccounts, state.balances).flatMap { it.accounts }, state.accounts.find { it.id == account }, { it.label }, icon = { BankDot(bankOf(it.id)) }) { account = it.id }
         Row {
             Button(
-                enabled = name.isNotBlank() && minor != null && day != null,
+                enabled = name.isNotBlank() && minor != null && day != null && (end.isBlank() || endDay != null),
                 onClick = {
                     // The original day is kept unless the date changes, so day 31 survives February.
                     val anchor = if (day!!.toEpochDay() == original.nextDueDay) original.anchorDay else day.dayOfMonth
                     val saved = original.copy(
                         name = name.trim(), amountMinor = minor!!, accountId = account, frequency = frequency,
-                        anchorDay = anchor, nextDueDay = day.toEpochDay(),
+                        anchorDay = anchor, nextDueDay = day.toEpochDay(), income = income, paused = paused, endDay = endDay?.toEpochDay(),
                     )
                     act { saveRecurring(saved) }
                     onClose()
