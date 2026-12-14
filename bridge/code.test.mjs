@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { gzipSync, gunzipSync } from 'node:zlib';
 import { test } from 'node:test';
 import vm from 'node:vm';
 
@@ -39,7 +40,10 @@ function start({ code = source, broken = false, grid = 1000 } = {}) {
   const context = vm.createContext({
     SpreadsheetApp: { getActiveSpreadsheet: () => book, flush() {} },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
-    Utilities: { DigestAlgorithm: { SHA_256: 1 }, computeDigest: (_, text) => [...sha(text)].map((b) => (b > 127 ? b - 256 : b)) },
+    Utilities: {
+      base64Decode: (text) => [...Buffer.from(text, 'base64')], newBlob: (bytes) => ({ bytes }),
+      ungzip: (blob) => ({ getDataAsString: () => gunzipSync(Buffer.from(blob.bytes)).toString() }),
+      DigestAlgorithm: { SHA_256: 1 }, computeDigest: (_, text) => [...sha(text)].map((b) => (b > 127 ? b - 256 : b)) },
     ContentService: { MimeType: { JSON: 1 }, createTextOutput: (body) => ({ setMimeType: () => JSON.parse(body) }) },
   });
   vm.runInContext(code, context);
@@ -174,4 +178,17 @@ test('a sheet from before the notes keeps its rows and gains the column', () => 
   assert.equal(rows()[0][11], 'Nota');
   call('push', { changes: [change('b', { note: 'con Ana' })] });
   assert.deepEqual(call('pull', { since: 0 }).changes.map((c) => [c.uid, c.note]), [['a', ''], ['b', 'con Ana']]);
+});
+
+test('a compressed list is accepted and checked like a plain one', () => {
+  const { post, call, rows } = start();
+  const pack = (value) => gzipSync(Buffer.from(JSON.stringify(value))).toString('base64');
+  assert.equal(post({ secret: SECRET, action: 'push', gz: pack([change('a'), change('b')]) }).ok, true);
+  assert.equal(rows().length, 3);
+  assert.equal(post({ secret: SECRET, action: 'push', gz: pack([change('=x')]) }).error, 'bad change');
+  assert.equal(post({ secret: SECRET, action: 'push', gz: pack(Array.from({ length: 201 }, (_, i) => change(`m${i}`))) }).error, 'bad changes');
+  assert.equal(post({ secret: SECRET, action: 'push', gz: 'no es gzip' }).error, 'bad request');
+  assert.equal(post({ secret: SECRET, action: 'push', gz: pack('x'.repeat(1_100_000)) }).error, 'bad request');
+  assert.equal(post({ secret: 'nope', action: 'push', gz: pack([change('c')]) }).error, 'denied');
+  assert.equal(call('pull', { since: 0 }).changes.length, 2);
 });

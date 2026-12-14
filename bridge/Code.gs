@@ -8,6 +8,7 @@ const SHEET_NAME = 'Movimientos';
 const HEADER = ['ID', 'Orden', 'Borrado', 'Fecha', 'Concepto', 'Categoría', 'Tipo', 'Importe', 'Cuenta', 'Interno', 'Cambio', 'Nota'];
 const MAX_CHANGES = 200;
 const PAGE = 500;
+const MAX_UNPACKED = 1000000;
 const KNOWN_ERRORS = ['bad changes', 'bad change'];
 
 function doGet() {
@@ -22,6 +23,16 @@ function doPost(e) {
     return reply({ ok: false, error: 'bad request' });
   }
   if (!request || !isSecret(request.secret)) return reply({ ok: false, error: 'denied' });
+  if (typeof request.gz === 'string') {
+    // The list may come compressed and in base64. What it unpacks to is as limited as a plain one.
+    try {
+      const text = Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(request.gz), 'application/x-gzip')).getDataAsString();
+      if (text.length > MAX_UNPACKED) return reply({ ok: false, error: 'bad request' });
+      request.changes = JSON.parse(text);
+    } catch (error) {
+      return reply({ ok: false, error: 'bad request' });
+    }
+  }
 
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return reply({ ok: false, error: 'busy' });

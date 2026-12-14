@@ -28,12 +28,15 @@ private const val MAX_RETRIES = 5
 fun outcomeOf(error: Exception, attempt: Int): SyncOutcome =
     if (error is IOException && error !is PermanentBridgeException && attempt < MAX_RETRIES) SyncOutcome.RETRY else SyncOutcome.GIVE_UP
 
+/** The button of the user always goes through, on any network. */
+fun syncNetwork(wifiOnly: Boolean, now: Boolean): NetworkType = if (wifiOnly && !now) NetworkType.UNMETERED else NetworkType.CONNECTED
+
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext.piggy
         val address = app.bridge.load() ?: return Result.success()
         return try {
-            val client = BridgeClient(address)
+            val client = BridgeClient(address, app.bridge.gzipOk) { app.bridge.gzipOk = false }
             sendPending(app.database, ZoneId.systemDefault()) { client.push(it) }
             app.hints.hasPendingOutbox = app.database.dao().hasOutbox()
             app.bridge.markSuccess()
@@ -53,7 +56,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         fun request(context: Context, now: Boolean = false, policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE) {
             if (!context.piggy.bridge.isPaired) return
             val request = OneTimeWorkRequestBuilder<SyncWorker>()
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(!now).build())
+                .setConstraints(
+                    Constraints.Builder().setRequiredNetworkType(syncNetwork(context.piggy.settings.preferences.value.wifiOnly, now)).setRequiresBatteryNotLow(!now).build(),
+                )
                 .setInitialDelay(if (now) 0 else 60, TimeUnit.SECONDS)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES).build()
             WorkManager.getInstance(context).enqueueUniqueWork(NAME, policy, request)

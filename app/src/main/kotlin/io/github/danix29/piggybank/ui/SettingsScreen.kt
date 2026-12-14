@@ -269,6 +269,9 @@ private fun SyncSection() {
         val last = DateUtils.getRelativeTimeSpanString(app.bridge.lastSuccess).toString().lowercase()
         Muted(if (waiting == 0) "Todo enviado a tu hoja de Google." else "$waiting pendientes. Último envío: $last.", Modifier.padding(bottom = 10.dp))
         SecondaryButton("Sincronizar ahora", enabled = waiting > 0) { SyncWorker.request(context, now = true) }
+        val settings = app.settings
+        val wifi by remember { settings.preferences }.collectAsStateWithLifecycle()
+        Toggle("Solo con Wi-Fi", "El envío automático espera a una red sin datos móviles. El botón funciona siempre.", wifi.wifiOnly) { on -> settings.change { it.copy(wifiOnly = on) } }
     }
 }
 

@@ -35,6 +35,7 @@ class BridgeStore(context: Context) {
         val data = cipher.iv + cipher.doFinal(json.encodeToString(address).encodeToByteArray())
         store.edit {
             putString("data", Base64.encodeToString(data, Base64.NO_WRAP))
+            putBoolean("gzip", true)
             putLong("lastSuccess", System.currentTimeMillis())
         }
     }
@@ -48,6 +49,11 @@ class BridgeStore(context: Context) {
             json.decodeFromString<BridgeAddress>(cipher.doFinal(data, IV, data.size - IV).decodeToString())
         }.getOrNull()
     }
+
+    /** False once an older script refused compressed lists. A new pairing tries again. */
+    var gzipOk: Boolean
+        get() = store.getBoolean("gzip", true)
+        set(value) = store.edit { putBoolean("gzip", value) }
 
     fun markSuccess() = store.edit { putLong("lastSuccess", System.currentTimeMillis()) }
 
@@ -70,6 +76,27 @@ class BridgeStore(context: Context) {
 @Serializable
 private data class Push(val secret: String, val action: String, val changes: List<Change>)
 
+/** The same list, compressed and in base64: Apps Script cannot read a compressed request, but it can unpack a text. */
+@Serializable
+private data class PushPacked(val secret: String, val action: String, val gz: String)
+
+/** The script answers from its own address or from the one Google hands the answer to. */
+fun isTrustedBridgeHost(host: String): Boolean = host == "script.google.com" || host == "script.googleusercontent.com"
+
+private const val PACK_FROM = 20_000
+
+private val bridgeJson = Json { encodeDefaults = true }
+
+/** Small batches go as they are: compressing them would save nothing. */
+internal fun encodePush(secret: String, changes: List<Change>, compress: Boolean): ByteArray {
+    val plain = bridgeJson.encodeToString(Push(secret, "push", changes)).encodeToByteArray()
+    if (!compress || plain.size < PACK_FROM) return plain
+    val packed = java.io.ByteArrayOutputStream().also { out ->
+        java.util.zip.GZIPOutputStream(out).use { it.write(bridgeJson.encodeToString(changes).encodeToByteArray()) }
+    }.toByteArray()
+    return bridgeJson.encodeToString(PushPacked(secret, "push", Base64.encodeToString(packed, Base64.NO_WRAP))).encodeToByteArray()
+}
+
 @Serializable
 private data class Reply(val ok: Boolean, val error: String? = null)
 
@@ -91,9 +118,24 @@ fun checkReply(text: String) {
     throw if (reply.error in permanentErrors) PermanentBridgeException("refused") else IOException("refused")
 }
 
-class BridgeClient(private val address: BridgeAddress) {
+/**
+ * [compress] is off when an older script refused it once: it then goes without, and [onRefused] lets the caller remember it.
+ */
+class BridgeClient(private val address: BridgeAddress, private val compress: Boolean = true, private val onRefused: () -> Unit = {}) {
     /** Throws unless the sheet confirms that everything was stored. */
     fun push(changes: List<Change>) {
+        val body = encodePush(address.secret, changes, compress)
+        try {
+            send(body)
+        } catch (e: PermanentBridgeException) {
+            // A script from before the compression answers "bad request". The plain version tells the two cases apart.
+            if (body.contentEquals(encodePush(address.secret, changes, false))) throw e
+            onRefused()
+            send(encodePush(address.secret, changes, false))
+        }
+    }
+
+    private fun send(body: ByteArray) {
         require(isBridgeUrl(address.url))
         val connection = URL(address.url).openConnection() as HttpURLConnection
         try {
@@ -103,8 +145,10 @@ class BridgeClient(private val address: BridgeAddress) {
             connection.connectTimeout = 20_000
             connection.readTimeout = 60_000
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            connection.outputStream.use { it.write(json.encodeToString(Push(address.secret, "push", changes)).encodeToByteArray()) }
-            checkStatus(connection.responseCode)
+            connection.outputStream.use { it.write(body) }
+            val code = connection.responseCode
+            if (!isTrustedBridgeHost(connection.url.host)) throw PermanentBridgeException("redirect")
+            checkStatus(code)
             checkReply(connection.inputStream.use { it.readLimited(MAX_REPLY).decodeToString() })
         } finally {
             connection.disconnect()
@@ -112,7 +156,6 @@ class BridgeClient(private val address: BridgeAddress) {
     }
 
     private companion object {
-        val json = Json { encodeDefaults = true }
         const val MAX_REPLY = 64L * 1024
     }
 }
