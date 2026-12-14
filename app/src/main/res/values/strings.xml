@@ -4,9 +4,9 @@
     <string name="add_statement">Añadir extracto</string>
     <string name="add_movement">Añadir gasto</string>
     <string name="add_movement_long">Añadir gasto rápido</string>
-    <string name="whats_new">Crea tus propias categorías, fusiona dos y escribe reglas con el importe o la cuenta.
-Cambia cómo se ve cada comercio y mira por qué un movimiento tiene su categoría.
-Revisa «Otros» uno a uno.
-Plan: próximos 30 días, previsión de saldo, ingresos recurrentes, pausas y avisos de subidas de precio.
-Presupuesto de todo el mes, «te quedan X al día», lo que sobra pasa al mes siguiente y aviso a tu medida.</string>
+    <string name="whats_new">Metas de ahorro con cuánto apartar al mes y un simulador.
+Fondo de emergencia en meses de gasto y lista de compras previstas.
+Deudas: enlaza cada pago y mira cuánto queda.
+Gastos compartidos: anota quién te debe y salda con el Bizum, que no cuenta como ingreso.
+Modo viaje: fechas, presupuesto y etiqueta automática.</string>
 </resources>

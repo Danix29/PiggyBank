@@ -73,6 +73,10 @@ fun PlanningScreen(state: UiState, act: Act) {
             }
             SecondaryButton("Añadir pago recurrente", onClick = { editing = blankRecurring() })
         }
+        GoalsSection(state, act)
+        DebtsSection(state, act)
+        OwedSection(state, act)
+        TripsSection(state, act)
         PriceRises(state, act)
         UpcomingSection(state)
         ForecastSection(state)

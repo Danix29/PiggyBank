@@ -280,6 +280,7 @@ fun MovementSheet(movement: MovementEntity, state: UiState, act: Act, onClose: (
             Text("¿De qué inversión?", fontWeight = FontWeight.Medium)
             Choices(state.assets, state.assets.find { it.id == movement.assetId }, { it.name }) { act { assignContributions(listOf(movement.id), it.id) } }
         }
+        ShareSection(movement, state, act)
         MovementExtras(movement, state, act, onSplit = { splitting = true }, onLink = { linking = true }, onClose = onClose)
         if (sources.size > 1) PartsHistory(movement.id, state.zone)
         var note by rememberSaveable { mutableStateOf(movement.note) }
