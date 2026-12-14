@@ -17,6 +17,7 @@ import io.github.danix29.piggybank.core.Reason
 import io.github.danix29.piggybank.core.Recurring
 import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.core.estimateUnits
+import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -40,6 +41,7 @@ data class NoticeEntity(
     val movementId: Long? = null,
 )
 
+@Serializable
 @Entity(tableName = "movement", indices = [Index("at"), Index("uid", unique = true), Index("reviewOf"), Index("assetId")])
 data class MovementEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -86,6 +88,7 @@ data class MovementEntity(
 private val uuid = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 /** What one notice said about a movement. Keeping the parts makes every merge reversible. */
+@Serializable
 @Entity(tableName = "part", indices = [Index("movementId")])
 data class PartEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -105,6 +108,7 @@ data class PartEntity(
 }
 
 /** Balance = [openingMinor] plus every movement after [openingAt]. Null means unknown. */
+@Serializable
 @Entity(tableName = "account")
 data class AccountEntity(
     @PrimaryKey val id: String,
@@ -117,6 +121,7 @@ data class AccountEntity(
  * An investment. [investedMinor] and [units] work like the balance of an account: what the user typed at [investedAt] and
  * [unitsAt], plus the contributions after that moment. Zero means that nothing was typed and every contribution counts.
  */
+@Serializable
 @Entity(tableName = "asset")
 data class AssetEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -162,18 +167,23 @@ data class AssetEntity(
 }
 
 /** Contributions of that shop in that account go to [assetId]. An unknown account is an empty text. */
+@Serializable
 @Entity(tableName = "asset_rule", primaryKeys = ["accountId", "merchantKey"])
 data class AssetRuleEntity(val accountId: String, val merchantKey: String, val assetId: Long)
 
+@Serializable
 @Entity(tableName = "rule")
 data class RuleEntity(@PrimaryKey val merchantKey: String, val category: Category)
 
+@Serializable
 @Entity(tableName = "alias", primaryKeys = ["first", "second"])
 data class AliasEntity(val first: String, val second: String)
 
+@Serializable
 @Entity(tableName = "budget")
 data class BudgetEntity(@PrimaryKey val category: Category, val limitMinor: Long)
 
+@Serializable
 @Entity(tableName = "recurring")
 data class RecurringEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -188,6 +198,7 @@ data class RecurringEntity(
     fun toCore() = Recurring(id, name, amountMinor, accountId, frequency, anchorDay, LocalDate.ofEpochDay(nextDueDay))
 }
 
+@Serializable
 @Entity(tableName = "dismissed_suggestion", primaryKeys = ["accountId", "merchantKey"])
 data class DismissedSuggestionEntity(val accountId: String, val merchantKey: String)
 

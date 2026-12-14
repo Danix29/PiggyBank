@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
 import android.provider.Settings as SystemSettings
 import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -80,9 +79,7 @@ fun SetupCard() {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { resumed++ }
     val listening = remember(resumed) { NoticeListener.isAllowed(context) }
     val notifying = remember(resumed) { context.piggy.alerts.canNotify() }
-    val unrestricted = remember(resumed) {
-        context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
-    }
+    val unrestricted = remember(resumed) { context.isUnrestricted() }
     if (listening && notifying && unrestricted) return
 
     Section("Para empezar") {
@@ -133,6 +130,7 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
     var account by remember { mutableStateOf<AccountEntity?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var showUnread by rememberSaveable { mutableStateOf(false) }
+    var showStatus by rememberSaveable { mutableStateOf(false) }
     var showRules by rememberSaveable { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 8.dp)) {
@@ -181,6 +179,8 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
             )
         }
         SyncSection()
+        BackupSection()
+        Section("Estado de la app") { Line("Permisos, datos y limpieza", onClick = { showStatus = true }) }
         UpdateSection()
         Text(
             BuildConfig.VERSION_NAME, Modifier.align(Alignment.End).padding(top = 32.dp),
@@ -190,6 +190,7 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
 
     account?.let { AccountEditor(it, state, act) { account = null } }
     if (adding) AccountEditor(null, state, act) { adding = false }
+    if (showStatus) StatusSheet { showStatus = false }
     if (showRules) RulesSheet(state, act) { showRules = false }
     if (showUnread) UnreadSheet(state, act) { showUnread = false }
 }

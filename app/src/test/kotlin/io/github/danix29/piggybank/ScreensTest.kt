@@ -141,6 +141,7 @@ class ScreensTest {
         compose.onNodeWithText("Importar extracto").assertIsEnabled()
         compose.onNodeWithText("Añadir cuenta").performScrollTo().performClick()
         compose.onNodeWithText("¿De qué app es?").assertExists()
+        compose.onNodeWithText("Guardar copia").assertIsEnabled()
         compose.onNodeWithText(BuildConfig.VERSION_NAME).performScrollTo()
         shoot("settings-end-dark")
     }
