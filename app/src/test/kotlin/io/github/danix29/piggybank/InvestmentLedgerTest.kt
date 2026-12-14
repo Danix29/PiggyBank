@@ -139,6 +139,13 @@ class InvestmentLedgerTest {
         assertEquals(24_000L, asset().holding.currentValueMinor)
     }
 
+    @Test fun `approximate units are used until somebody knows better`() = runBlocking {
+        ledger.saveAsset(null, fund.copy(quote = null, investedMinor = 10_000, units = 2.5))
+        ledger.applyQuotes(mapOf("FUND.F" to Quote(50.0, null)))
+        assertEquals(12_500L, asset().holding.currentValueMinor)
+        assertTrue(asset().unitsEstimated)
+    }
+
     @Test fun `the first price turns the money into units`() = runBlocking {
         ledger.saveAsset(null, fund.copy(quote = null, investedMinor = 10_000))
         assertEquals(10_000L, asset().holding.currentValueMinor)
