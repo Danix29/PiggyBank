@@ -1,6 +1,7 @@
 package io.github.danix29.piggybank.invest
 
 import io.github.danix29.piggybank.core.AssetType
+import io.github.danix29.piggybank.core.DayPrice
 import io.github.danix29.piggybank.core.isPrice
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -22,6 +23,12 @@ internal object QuoteParser {
     @Serializable private data class Result(val meta: Meta)
     @Serializable private data class Meta(val regularMarketPrice: Double? = null, val chartPreviousClose: Double? = null, val currency: String? = null)
 
+    @Serializable private data class Series(val chart: SeriesChart)
+    @Serializable private data class SeriesChart(val result: List<SeriesResult>? = null)
+    @Serializable private data class SeriesResult(val meta: Meta, val timestamp: List<Long>? = null, val indicators: Indicators? = null)
+    @Serializable private data class Indicators(val quote: List<Closes> = emptyList())
+    @Serializable private data class Closes(val close: List<Double?> = emptyList())
+
     private val types = mapOf(
         "MUTUALFUND" to AssetType.FUND, "ETF" to AssetType.ETF_STOCK, "EQUITY" to AssetType.ETF_STOCK, "CRYPTOCURRENCY" to AssetType.CRYPTO,
     )
@@ -40,6 +47,43 @@ internal object QuoteParser {
         val meta = runCatching { json.decodeFromString<Reply>(text).chart.result?.firstOrNull()?.meta }.getOrNull() ?: return null
         val price = meta.regularMarketPrice?.takeIf(::isPrice) ?: return null
         return whole(price, meta.chartPreviousClose?.takeIf(::isPrice), meta.currency ?: return null)
+    }
+
+    /** Closes by day, in the currency it trades in, with that currency. Holes and nonsense are dropped. */
+    fun history(text: String): Pair<List<DayPrice>, String>? {
+        val result = runCatching { json.decodeFromString<Series>(text).chart.result?.firstOrNull() }.getOrNull() ?: return null
+        val closes = result.indicators?.quote?.firstOrNull()?.close ?: return null
+        val times = result.timestamp ?: return null
+        val unit = whole(1.0, null, result.meta.currency ?: return null) ?: return null
+        val scale = if (hundredths.containsKey(result.meta.currency)) 0.01 else 1.0
+        val points = times.zip(closes).mapNotNull { (t, close) -> close?.takeIf(::isPrice)?.let { DayPrice(t / 86_400, it * scale) } }
+        return points.takeIf { it.isNotEmpty() }?.let { it to unit.currency }
+    }
+
+    /** One row of Stooq's CSV: symbol, date, time, open, high, low, close, volume. A missing quote says N/D. */
+    fun stooq(csv: String): MarketPrice? {
+        val rows = csv.lines().filter { it.isNotBlank() }
+        val header = rows.firstOrNull()?.split(',') ?: return null
+        val row = rows.getOrNull(1)?.split(',') ?: return null
+        val close = header.indexOf("Close").takeIf { it >= 0 }?.let { row.getOrNull(it) }?.toDoubleOrNull()?.takeIf(::isPrice) ?: return null
+        val open = header.indexOf("Open").takeIf { it >= 0 }?.let { row.getOrNull(it) }?.toDoubleOrNull()?.takeIf(::isPrice)
+        return MarketPrice(close, open, "USD")
+    }
+
+    @Serializable private data class Gecko(val eur: Double? = null, val eur_24h_change: Double? = null)
+
+    private val geckoIds = mapOf(
+        "BTC" to "bitcoin", "ETH" to "ethereum", "LTC" to "litecoin", "SOL" to "solana", "ADA" to "cardano", "XRP" to "ripple",
+        "DOGE" to "dogecoin", "DOT" to "polkadot", "BNB" to "binancecoin", "LINK" to "chainlink",
+    )
+
+    /** The CoinGecko id of a Yahoo crypto symbol such as BTC-EUR, or null if it is not one of the known ones. */
+    fun geckoId(symbol: String): String? = geckoIds[symbol.substringBefore('-').uppercase()]
+
+    fun gecko(text: String, id: String): MarketPrice? {
+        val item = runCatching { json.decodeFromString<Map<String, Gecko>>(text)[id] }.getOrNull() ?: return null
+        val price = item.eur?.takeIf(::isPrice) ?: return null
+        return MarketPrice(price, item.eur_24h_change?.takeIf { it > -100 }?.let { price / (1 + it / 100) }, "EUR")
     }
 
     /** London, Johannesburg and Tel Aviv quote in hundredths of their currency. */

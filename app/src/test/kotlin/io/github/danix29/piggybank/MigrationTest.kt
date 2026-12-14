@@ -7,11 +7,14 @@ import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.data.AdvancedRuleEntity
 import io.github.danix29.piggybank.data.AssetEntity
+import io.github.danix29.piggybank.data.AssetEventEntity
+import io.github.danix29.piggybank.data.AssetEventKind
 import io.github.danix29.piggybank.data.AssetRuleEntity
 import io.github.danix29.piggybank.data.CustomCategoryEntity
 import io.github.danix29.piggybank.data.DebtEntity
 import io.github.danix29.piggybank.data.GoalEntity
 import io.github.danix29.piggybank.data.MovementTagEntity
+import io.github.danix29.piggybank.data.NetWorthPointEntity
 import io.github.danix29.piggybank.data.OwedEntity
 import io.github.danix29.piggybank.data.PiggyDatabase
 import io.github.danix29.piggybank.data.ReadingTemplateEntity
@@ -54,6 +57,19 @@ class MigrationTest {
             db.version = version
             db.fill()
         }
+    }
+
+    @Test fun `version 5 keeps its recurring payments and gains the history of the net worth`() = runBlocking {
+        create("five.db", 5) {
+            execSQL("INSERT INTO recurring (id, name, amountMinor, accountId, category, frequency, anchorDay, nextDueDay) VALUES (2, 'Aporte', 5000, 'b100', 'OTHER', 'MONTHLY', 5, 20000)")
+        }
+        val db = PiggyDatabase.build(context, "five.db", 1, TimeUnit.MINUTES)
+        val dao = db.dao()
+        assertEquals(listOf("Aporte", null), dao.recurring().single().let { listOf(it.name, it.assetId) })
+        dao.putNetWorthPoint(NetWorthPointEntity(20_000, 100, 200))
+        dao.addAssetEvent(AssetEventEntity(assetId = 1, kind = AssetEventKind.DIVIDEND, at = 1, amountMinor = 5))
+        assertEquals(listOf(1, 1), listOf(dao.netWorthPoints().size, dao.assetEvents().size))
+        db.close()
     }
 
     @Test fun `version 4 keeps its movements and gains goals, debts, shared expenses and trips`() = runBlocking {

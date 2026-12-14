@@ -1,6 +1,7 @@
 package io.github.danix29.piggybank.invest
 
 import io.github.danix29.piggybank.core.AssetType
+import io.github.danix29.piggybank.core.DayPrice
 import io.github.danix29.piggybank.core.Quote
 import io.github.danix29.piggybank.core.isIsin
 import io.github.danix29.piggybank.core.isPrice
@@ -45,12 +46,43 @@ class QuoteClient(private val now: () -> Long = System::currentTimeMillis, priva
         return listOf(Found(FT + isin, QuoteParser.ftName(page) ?: isin, AssetType.FUND, "Financial Times"))
     }
 
-    /** Price in euros. */
-    suspend fun quote(symbol: String): Quote {
-        val market = read(symbol)
+    /** Price in euros. If the first source fails, the others are tried; only then is it an error. */
+    suspend fun quote(symbol: String, isin: String? = null): Quote {
+        val market = try {
+            read(symbol)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            fallback(symbol, isin) ?: throw e
+        }
         val price = market.price * if (market.currency == EUR) 1.0 else rate(market.currency)
         if (!isPrice(price)) throw QuoteUnavailable("no price")
         return Quote(price, market.previous?.let { (market.price / it - 1) * 100 }?.takeIf { it.isFinite() }, market.currency)
+    }
+
+    /** The second opinion: the FT for funds with an ISIN, CoinGecko for the known coins, Stooq for plain tickers. */
+    private suspend fun fallback(symbol: String, isin: String?): MarketPrice? {
+        suspend fun attempt(block: suspend () -> MarketPrice?): MarketPrice? = try {
+            block()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            null
+        }
+        isin?.takeIf(::isIsin)?.let { code -> attempt { QuoteParser.ftPrice(fetch(ftUrl(code), MAX_PAGE)) }?.let { return it } }
+        QuoteParser.geckoId(symbol)?.takeIf { symbol.endsWith("-EUR", true) || symbol.endsWith("-USD", true) }?.let { id ->
+            attempt { QuoteParser.gecko(fetch("$GECKO/simple/price?ids=$id&vs_currencies=eur&include_24hr_change=true", MAX_JSON), id) }?.let { return it }
+        }
+        if (Regex("[A-Za-z]{1,5}").matches(symbol)) return attempt { QuoteParser.stooq(fetch("$STOOQ/q/l/?s=${symbol.lowercase()}.us&f=sd2t2ohlcv&h&e=csv", MAX_JSON)) }
+        return null
+    }
+
+    /** Weekly closes in euros, for contributions made in the past and for comparing with an index. */
+    suspend fun history(symbol: String): List<DayPrice> {
+        if (!QuoteParser.isSymbol(symbol) || symbol.startsWith(FT)) throw QuoteUnavailable("no history")
+        val (points, currency) = QuoteParser.history(fetch("$YAHOO/v8/finance/chart/${encode(symbol)}?interval=1wk&range=max", MAX_HISTORY)) ?: throw QuoteUnavailable("no history")
+        val factor = if (currency == EUR) 1.0 else rate(currency)
+        return points.map { it.copy(price = it.price * factor) }
     }
 
     private suspend fun read(symbol: String): MarketPrice {
@@ -85,6 +117,9 @@ class QuoteClient(private val now: () -> Long = System::currentTimeMillis, priva
         const val YAHOO = "https://query1.finance.yahoo.com"
         const val FT = "FT:"
         const val EUR = "EUR"
+        const val GECKO = "https://api.coingecko.com/api/v3"
+        const val STOOQ = "https://stooq.com"
+        const val MAX_HISTORY = 256L * 1024
         const val RATE_LIFE = 3_600_000L
         const val MAX_QUERY = 60
         const val MAX_JSON = 64L * 1024

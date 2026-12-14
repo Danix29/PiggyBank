@@ -31,7 +31,9 @@ class PortfolioRefresher(private val dao: PiggyDao, private val ledger: Ledger, 
 
     /** Without anything due there is no request at all. [force] is the manual button. */
     suspend fun refresh(force: Boolean): RefreshResult = mutex.withLock {
-        val symbols = dao.assets().filter { it.symbol != null && (force || isDue(it)) }.mapTo(linkedSetOf()) { it.symbol!! }
+        val due = dao.assets().filter { it.symbol != null && (force || isDue(it)) }
+        val symbols = due.mapTo(linkedSetOf()) { it.symbol!! }
+        val isins = due.filter { it.isin != null }.associate { it.symbol!! to it.isin!! }
         if (symbols.isEmpty()) return RefreshResult(0, 0)
         mutable.value = true
         try {
@@ -42,7 +44,7 @@ class PortfolioRefresher(private val dao: PiggyDao, private val ledger: Ledger, 
                     async {
                         if (limited.get()) return@async
                         try {
-                            quotes[symbol] = client.quote(symbol)
+                            quotes[symbol] = client.quote(symbol, isins[symbol])
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
