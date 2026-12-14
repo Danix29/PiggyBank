@@ -39,6 +39,19 @@ fun ruleKey(concept: String, kind: Kind): String {
     return if (reason.isEmpty()) "" else "bizum: $reason"
 }
 
+private const val MIN_NAME = 4
+
+/**
+ * Statements and notices cut the same shop at different points, so one name may be the beginning of the other.
+ * Whole words only.
+ */
+fun ruleCovers(rule: String, key: String): Boolean = rule == key ||
+    (minOf(rule.length, key.length) >= MIN_NAME && ("$rule ".startsWith("$key ") || "$key ".startsWith("$rule ")))
+
+/** The rule in charge of a shop when several cover it: its own one or else the most precise. */
+fun ruleInCharge(rules: Collection<String>, key: String): String? =
+    if (key in rules) key else rules.filter { ruleCovers(it, key) }.maxByOrNull { it.length }
+
 class Categorizer(private val rules: Map<String, Category>) {
     /** Order: learned rule, internal movement, transfer, keyword, other. A Bizum is read by its description. */
     fun categorize(concept: String, kind: Kind): Category {
@@ -55,17 +68,11 @@ class Categorizer(private val rules: Map<String, Category>) {
         }
     }
 
-    /**
-     * Statements and notices cut the same shop at different points, so one name may be the beginning of the other.
-     * Whole words only, and only when every matching rule agrees.
-     */
-    private fun learned(key: String): Category? = rules[key] ?: rules.entries
-        .filter { (known, _) -> minOf(known.length, key.length) >= MIN_NAME && ("$known ".startsWith("$key ") || "$key ".startsWith("$known ")) }
+    /** Without a rule of its own, only when every one that covers it agrees. */
+    private fun learned(key: String): Category? = rules[key] ?: rules.entries.filter { (known, _) -> ruleCovers(known, key) }
         .map { it.value }.distinct().singleOrNull()
 
     private companion object {
-        const val MIN_NAME = 4
-
         /** Internal categories go first so they win over the rest. */
         val patterns: Map<Category, Regex> = linkedMapOf(
             Category.SAVINGS to "move to save|off to save|health[_ ]saving",
@@ -111,8 +118,12 @@ data class MonthSummary(
     val net: Long get() = income - expense
 }
 
-fun summarize(lines: List<LedgerLine>, month: YearMonth): MonthSummary {
-    val counted = lines.filter { !it.internal && !it.pending && YearMonth.from(it.date) == month }
+fun summarize(lines: List<LedgerLine>, month: YearMonth): MonthSummary = summarize(lines.filter { YearMonth.from(it.date) == month })
+
+fun summarizeYear(lines: List<LedgerLine>, year: Int): MonthSummary = summarize(lines.filter { it.date.year == year })
+
+private fun summarize(lines: List<LedgerLine>): MonthSummary {
+    val counted = lines.filter { !it.internal && !it.pending }
     val (spending, income) = counted.partition { it.amountMinor < 0 || it.refund }
     return MonthSummary(
         income = income.sumOf { it.amountMinor },

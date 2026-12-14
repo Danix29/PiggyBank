@@ -11,9 +11,11 @@ import io.github.danix29.piggybank.core.Suggestion
 import io.github.danix29.piggybank.core.merchantKey
 import io.github.danix29.piggybank.core.netWorth
 import io.github.danix29.piggybank.core.portfolioOf
+import io.github.danix29.piggybank.core.projectMonthExpense
 import io.github.danix29.piggybank.core.shortfalls
 import io.github.danix29.piggybank.core.suggest
 import io.github.danix29.piggybank.core.summarize
+import io.github.danix29.piggybank.core.upcomingInMonth
 import io.github.danix29.piggybank.data.AccountEntity
 import io.github.danix29.piggybank.data.AssetEntity
 import io.github.danix29.piggybank.data.DismissedSuggestionEntity
@@ -65,6 +67,15 @@ data class UiState(
         .filter { it.category == Category.INVESTMENT && it.assetId == null && !it.pending && it.transferId == null }
         .groupBy { it.accountId to merchantKey(it.concept) }.values.map { all -> Contributions(all.first().concept, all.first().accountId, all) }
 
+    /** The recurring payments already made are not part of the pace: they will not happen again this month. */
+    fun forecast(today: LocalDate): Forecast {
+        val month = YearMonth.from(today)
+        val spent = summary(month).expense
+        val paid = flow(month, income = false).filter { it.recurringId != null }.sumOf { -it.amountMinor }
+        val upcoming = upcomingInMonth(recurring.filter { !it.category.internal }.map { it.toCore() }, today)
+        return Forecast(paid + projectMonthExpense(spent - paid, today.dayOfMonth, month.lengthOfMonth(), upcoming), upcoming)
+    }
+
     /** Same movements that [summary] counts on each side: a refund belongs to the expenses. */
     fun flow(month: YearMonth, income: Boolean): List<MovementEntity> = movements.filter {
         !it.pending && !it.internal && YearMonth.from(it.date(zone)) == month && income == (it.amountMinor > 0 && !it.refund)
@@ -76,6 +87,8 @@ data class UiState(
             Origin(if (key.isEmpty()) "Sin nombre" else all.first().concept, all.sumOf { if (income) it.amountMinor else -it.amountMinor }, all)
         }.sortedByDescending { it.total }
 }
+
+data class Forecast(val total: Long, val upcoming: Long)
 
 data class Contributions(val name: String, val accountId: String?, val movements: List<MovementEntity>) {
     val total: Long get() = movements.sumOf { it.contributedMinor }
