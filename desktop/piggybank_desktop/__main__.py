@@ -1,4 +1,4 @@
-"""Usage: python -m piggybank_desktop sync | prepare | connect <address>"""
+"""Usage: python -m piggybank_desktop sync [--dry-run] | prepare | connect <address> | qr | rotate | header | archive [years] | check"""
 
 from __future__ import annotations
 
@@ -9,10 +9,17 @@ import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+import os
+import time
+from datetime import date
+from urllib.parse import quote
+
 from .bridge import Bridge, BridgeError
 from .config import HOME, Config
-from .sync import sync
-from .workbook import WorkbookBusy, WorkbookDamaged
+from .edits import EditState
+from .notify import should_notify, toast
+from .sync import read_rows, sync
+from .workbook import WorkbookBusy, WorkbookDamaged, peek
 
 log = logging.getLogger("piggybank")
 
@@ -25,21 +32,31 @@ def _start_log() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=handlers)
 
 
-def run_sync() -> int:
+def run_sync(dry_run: bool = False) -> int:
     config = Config.load()
     if not config.url:
         log.info("Sin conectar todavía con la hoja de Google.")
         return 0
     try:
-        done = sync(config, Bridge(config.url, config.get_secret()))
-        config.save()
+        done = sync(config, Bridge(config.url, config.get_secret()), EditState.load(), dry_run)
+        if not dry_run:
+            config.failures = 0
+            config.save()
     except WorkbookBusy as reason:
         log.info("%s", reason)
         return 0
     except (BridgeError, WorkbookDamaged) as error:
         log.error("%s", error)
+        if not dry_run:
+            config.failures += 1
+            config.save()
+            if should_notify(config.failures):
+                toast("PiggyBank", "El Excel no se actualiza desde hace varias ejecuciones. Mira ~/.piggybank/desktop.log")
         return 1
-    log.info("Añadidos %(added)d, cambiados %(updated)d, borrados %(removed)d.", done)
+    if dry_run:
+        log.info("Simulación: %(pending)d cambios por escribir, %(investments)d resumen de inversiones, %(edits_sent)d cambios del Excel no enviados.", done)
+    else:
+        log.info("Añadidos %(added)d, cambiados %(updated)d, borrados %(removed)d.", done)
     return 0
 
 
@@ -75,6 +92,77 @@ def connect(url: str) -> int:
     return 0
 
 
+def pairing_payload(url: str, secret: str) -> str:
+    """What the QR holds. The phone reads it in front of the screen and nothing else sees it."""
+    return f"piggybank://pair?u={quote(url, safe='')}&k={secret}"
+
+
+def qr() -> int:
+    """Shows the code to scan from the app. The image stays only in the protected folder and only until Intro is pressed."""
+    import segno
+
+    config = Config.load()
+    if not config.url or not config.secret:
+        print("Ejecuta antes: prepare y connect")
+        return 1
+    image = HOME / "pairing.png"
+    segno.make(pairing_payload(config.url, config.get_secret()), error="m").save(str(image), scale=8, border=4)
+    try:
+        os.startfile(image)  # noqa: S606 - the picture viewer of the user
+        input("Escanéalo con PiggyBank (Ajustes > Sincronización > Escanear QR) y pulsa Intro. ")
+    finally:
+        image.unlink(missing_ok=True)
+    return 0
+
+
+def rotate() -> int:
+    """New secret. The sheet only accepts it once the new script is pasted and published again."""
+    config = Config.load()
+    config.set_secret(secrets.token_hex(32))
+    config.failures = 0
+    config.save()
+    prepare()
+    print("Pega el nuevo script en Apps Script, publica una nueva versión y ejecuta: qr")
+    return 0
+
+
+def header() -> int:
+    """Remembers the titles of the columns as they are now."""
+    config = Config.load()
+    from .sync import UID
+
+    with peek(Path(config.workbook)) as book:
+        sheet = book.Worksheets(config.sheet)
+        config.header = [str(sheet.Cells(config.first_row - 1, column).Value or "").strip() for column in range(1, UID + 1)]
+    config.save()
+    print("Columnas guardadas. Si cambian, el Excel no se tocará.")
+    return 0
+
+
+def archive(years: int = 2) -> int:
+    """Moves to the Archivo tab of the sheet what is older than [years]."""
+    config = Config.load()
+    today = date.today()
+    before = today.replace(year=today.year - years, day=28 if today.month == 2 and today.day == 29 else today.day)
+    moved = Bridge(config.url, config.get_secret()).archive(before.isoformat())
+    print(f"Archivados {moved} movimientos anteriores a {before}.")
+    return 0
+
+
+def check() -> int:
+    """Compares the sheet with the workbook: number of rows and sum."""
+    from .sync import AMOUNT, UID
+
+    config = Config.load()
+    remote = Bridge(config.url, config.get_secret()).stats()
+    with peek(Path(config.workbook)) as book:
+        rows = [r for r in read_rows(book.Worksheets(config.sheet), config.first_row) if r[UID - 1]]
+    local = {"rows": len(rows), "sum_minor": sum(round(r[AMOUNT - 1] * 100) for r in rows if isinstance(r[AMOUNT - 1], (int, float)))}
+    same = local["rows"] == remote["rows"] and local["sum_minor"] == remote["sum_minor"]
+    print("Coincide." if same else f"No coincide: hoja {remote['rows']} filas, Excel {local['rows']}; diferencia de suma {local['sum_minor'] - remote['sum_minor']} céntimos.")
+    return 0 if same else 1
+
+
 if __name__ == "__main__":
     _start_log()
     arguments = sys.argv[1:]
@@ -82,6 +170,20 @@ if __name__ == "__main__":
         match arguments:
             case ["sync"]:
                 sys.exit(run_sync())
+            case ["sync", "--dry-run"]:
+                sys.exit(run_sync(dry_run=True))
+            case ["qr"]:
+                sys.exit(qr())
+            case ["rotate"]:
+                sys.exit(rotate())
+            case ["header"]:
+                sys.exit(header())
+            case ["archive"]:
+                sys.exit(archive())
+            case ["archive", years]:
+                sys.exit(archive(int(years)))
+            case ["check"]:
+                sys.exit(check())
             case ["prepare"]:
                 sys.exit(prepare())
             case ["connect", address]:

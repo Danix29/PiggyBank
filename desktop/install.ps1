@@ -1,4 +1,6 @@
 # Installs the desktop tool for this user and runs it every two hours. No administrator rights needed.
+# -OnACOnly: it does not run on battery, to spare the laptop.
+param([switch]$OnACOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $base = Join-Path $env:USERPROFILE '.piggybank'
@@ -20,7 +22,8 @@ if ($LASTEXITCODE -ne 0) { throw 'No se han podido instalar las dependencias.' }
 $action = New-ScheduledTaskAction -Execute "$venv\Scripts\pythonw.exe" -Argument '-m piggybank_desktop sync' -WorkingDirectory $target
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Hours 2)
 # StartWhenAvailable: if the computer was off, it runs soon after signing in.
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+$battery = if ($OnACOnly) { @{} } else { @{ AllowStartIfOnBatteries = $true; DontStopIfGoingOnBatteries = $true } }
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable @battery `
     -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName 'PiggyBank Excel' -Action $action -Trigger $trigger -Settings $settings -Force `
     -Description 'Añade a tu Excel los movimientos de PiggyBank.' | Out-Null
