@@ -287,31 +287,31 @@ class Ledger(
      * With [updateBalance] the account takes the last balance, plus what was captured after the statement.
      */
     suspend fun importStatement(accountId: String, statement: Statement, updateBalance: Boolean): StatementResult = db.withTransaction {
-        val present = dao.movementsOfAccount(accountId).filter { it.currency == EUR && it.reviewOf == null }.mapTo(mutableListOf()) { it to it.date(zone) }
+        val present = dao.movementsOfAccount(accountId).filter { it.currency == EUR && it.reviewOf == null }
+            .groupByTo(HashMap(), { it.amountMinor }) { it to it.date(zone) }
         fun take(row: StatementRow, days: Long): MovementEntity? {
+            val equal = present[row.amountMinor] ?: return null
             // The bank may date a captured payment days later, but a date read from a statement does not change.
-            val match = present.filter { (movement, day) ->
-                movement.amountMinor == row.amountMinor && abs(ChronoUnit.DAYS.between(day, row.date)) <= if (movement.imported) 0 else days
-            }.minByOrNull { (_, day) -> abs(ChronoUnit.DAYS.between(day, row.date)) } ?: return null
-            present.remove(match)
+            val match = equal.filter { (movement, day) -> abs(ChronoUnit.DAYS.between(day, row.date)) <= if (movement.imported) 0 else days }
+                .minByOrNull { (_, day) -> abs(ChronoUnit.DAYS.between(day, row.date)) } ?: return null
+            equal.remove(match)
             return match.first
         }
         // Exact dates first, so a payment of the day before does not take the place of another.
         val unmatched = statement.rows.filter { take(it, 0) == null }.filter { take(it, 3) == null }
         val categorizer = categorizer()
-        unmatched.forEach { row ->
-            val id = dao.addMovement(
-                MovementEntity(
-                    uid = UUID.randomUUID().toString(), amountMinor = row.amountMinor, concept = row.concept, kind = row.kind,
-                    at = row.date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli(), accountId = accountId,
-                    category = categorizer.categorize(row.concept, row.kind), fixed = true, imported = true,
-                ),
+        val new = unmatched.map { row ->
+            MovementEntity(
+                uid = UUID.randomUUID().toString(), amountMinor = row.amountMinor, concept = row.concept, kind = row.kind,
+                at = row.date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli(), accountId = accountId,
+                category = categorizer.categorize(row.concept, row.kind), fixed = true, imported = true,
             )
-            settle(id)
         }
+        dao.addMovements(new)
+        dao.putOutbox(new.map { OutboxEntity(it.uid, deleted = false, changedAt = stamp()) })
         val last = statement.lastBalance
         if (updateBalance && last != null) {
-            val later = present.filter { (movement, day) -> !movement.imported && !movement.pending && day >= statement.rows.last().date }
+            val later = present.values.flatten().filter { (movement, day) -> !movement.imported && !movement.pending && day >= statement.rows.last().date }
             dao.accounts().find { it.id == accountId }
                 ?.let { dao.putAccount(it.copy(openingMinor = last + later.sumOf { (movement, _) -> movement.amountMinor }, openingAt = now())) }
         }
@@ -334,7 +334,9 @@ class Ledger(
         val account = dao.accounts().find { it.id == id } ?: return@change
         val renamed = account.copy(label = label.trim())
         dao.putAccount(if (minor == null) renamed else renamed.copy(openingMinor = minor, openingAt = now()))
-        if (renamed.label != account.label) dao.movementsOfAccount(id).filter { !it.imported }.forEach { settle(it.id) }
+        if (renamed.label != account.label) {
+            dao.putOutbox(dao.movementsOfAccount(id).filter { !it.fromPc }.map { OutboxEntity(it.uid, deleted = it.pending, changedAt = stamp()) })
+        }
     }
 
     /** Its movements stay, without account. The ones that receive notices cannot be removed. */

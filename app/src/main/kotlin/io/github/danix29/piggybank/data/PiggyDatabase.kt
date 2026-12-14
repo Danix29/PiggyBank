@@ -107,6 +107,7 @@ interface PiggyDao {
 
     @Query("SELECT EXISTS(SELECT 1 FROM outbox)") suspend fun hasOutbox(): Boolean
     @Upsert suspend fun putOutbox(change: OutboxEntity)
+    @Upsert suspend fun putOutbox(changes: List<OutboxEntity>)
     @Query("SELECT * FROM outbox ORDER BY changedAt LIMIT :limit") suspend fun outbox(limit: Int): List<OutboxEntity>
     @Query("SELECT COUNT(*) FROM outbox") fun observeOutboxSize(): Flow<Int>
     @Query("DELETE FROM outbox WHERE uid = :uid") suspend fun forgetOutbox(uid: String)

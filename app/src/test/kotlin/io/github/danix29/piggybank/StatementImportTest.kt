@@ -80,6 +80,22 @@ class StatementImportTest {
         assertTrue(s.consistent)
     }
 
+    @Test fun `reading a long pdf leaves no temporary files`() {
+        val lines = Array(40) { "13/12/2026 Compra Tienda $it -1,00 EUR" }
+        assertEquals(40, StatementReader.read(context, pdf(*lines)).rows.size)
+        java.io.File(context.cacheDir, "PDFBox-old.tmp").writeText("x")
+        StatementReader.read(context, pdf(*lines))
+        assertEquals(emptyList<String>(), context.cacheDir.list()!!.filter { it.startsWith("PDFBox") })
+    }
+
+    @Test fun `a year of movements goes in quickly and each one once`() = runBlocking {
+        val rows = (0 until 4_000).map { row(-100L - it % 50, day.minusDays(it % 365L)) }.sortedBy { it.date }
+        val year = Statement(rows, consistent = true)
+        assertEquals(StatementResult(4_000, 0), ledger.importStatement("santander", year, updateBalance = false))
+        assertEquals(StatementResult(0, 4_000), ledger.importStatement("santander", year, updateBalance = false))
+        assertEquals(4_000, dao.outbox(5_000).map { it.changedAt }.toSet().size)
+    }
+
     @Test fun `old windows encoding keeps its accents`() {
         val csv = "Fecha;Concepto;Importe;Saldo\n13/12/2026;Panadería Ñoño;-1,00;9,00\n"
         listOf(Charsets.UTF_8, charset("windows-1252")).forEach { assertEquals("Panadería Ñoño", StatementReader.read(context, csv.toByteArray(it)).rows.single().concept) }

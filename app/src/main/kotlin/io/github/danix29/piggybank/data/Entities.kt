@@ -62,9 +62,14 @@ data class MovementEntity(
     val internal: Boolean get() = transferId != null || category.internal
     val refund: Boolean get() = kind == Kind.CARD && amountMinor > 0
 
+    /** Came from the workbook, which already has it. The app itself only creates UUIDs, also for the rows of a statement. */
+    val fromPc: Boolean get() = imported && !uuid.matches(uid)
+
     fun line(zone: ZoneId) = LedgerLine(amountMinor, category, accountId, date(zone), internal, pending, refund)
     fun date(zone: ZoneId): LocalDate = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
 }
+
+private val uuid = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 /** What one notice said about a movement. Keeping the parts makes every merge reversible. */
 @Entity(tableName = "part", indices = [Index("movementId")])
