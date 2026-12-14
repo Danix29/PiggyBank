@@ -86,9 +86,13 @@ interface PiggyDao {
     suspend fun categoryTotals(from: Long, until: Long, internal: List<Category>): List<CategoryTotal>
 
     @Query("SELECT * FROM rule") suspend fun rules(): List<RuleEntity>
+    @Query("SELECT * FROM rule ORDER BY merchantKey") fun observeRules(): Flow<List<RuleEntity>>
     @Upsert suspend fun putRule(rule: RuleEntity)
+    @Query("DELETE FROM rule WHERE merchantKey = :key") suspend fun deleteRule(key: String)
     @Query("SELECT * FROM alias") suspend fun aliases(): List<AliasEntity>
+    @Query("SELECT * FROM alias ORDER BY first, second") fun observeAliases(): Flow<List<AliasEntity>>
     @Upsert suspend fun putAlias(alias: AliasEntity)
+    @Query("DELETE FROM alias WHERE first = :first AND second = :second") suspend fun deleteAlias(first: String, second: String)
 
     @Insert suspend fun addAsset(asset: AssetEntity): Long
     @Update suspend fun updateAsset(asset: AssetEntity)

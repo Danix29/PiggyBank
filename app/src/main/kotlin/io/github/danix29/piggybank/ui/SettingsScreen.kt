@@ -133,6 +133,7 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
     var account by remember { mutableStateOf<AccountEntity?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var showUnread by rememberSaveable { mutableStateOf(false) }
+    var showRules by rememberSaveable { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 8.dp)) {
         Section("Tema") { ThemeSlider(preferences.theme) { mode -> settings.change { it.copy(theme = mode) } } }
@@ -169,6 +170,9 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
                 settings.change { it.copy(lock = on) }
             }
         }
+        Section("Reglas y comercios") {
+            Line("Lo que he aprendido", "Categorías de cada comercio y nombres unidos", onClick = { showRules = true })
+        }
         val unrecognized = state.unread.count { it.status == NoticeStatus.UNRECOGNIZED }
         Section("Avisos no usados") {
             Line(
@@ -186,6 +190,7 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
 
     account?.let { AccountEditor(it, state, act) { account = null } }
     if (adding) AccountEditor(null, state, act) { adding = false }
+    if (showRules) RulesSheet(state, act) { showRules = false }
     if (showUnread) UnreadSheet(state, act) { showUnread = false }
 }
 
