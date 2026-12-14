@@ -39,6 +39,13 @@ enum class Bank(val prefix: String, val label: String, val dark: Color, val ligh
     REVOLUT("revolut", "Revolut", Color(0xFF9887EF), Color(0xFF6A4CE2)),
     AXA("axa", "AXA", Color(0xFFE24D8B), Color(0xFFEE7FAC)),
     CASH("cash", "Efectivo", Color(0xFF0AAC23), Color(0xFF008A17)),
+    BBVA("bbva", "BBVA", Color(0xFF7AA7FF), Color(0xFF2B5BD7)),
+    CAIXABANK("caixabank", "CaixaBank", Color(0xFF4FC3F7), Color(0xFF0277BD)),
+    ING("ing", "ING", Color(0xFFFF7043), Color(0xFFD84315)),
+    OPENBANK("openbank", "Openbank", Color(0xFFD1A5A0), Color(0xFF8D6E63)),
+    N26("n26", "N26", Color(0xFF80CBC4), Color(0xFF00695C)),
+    WISE("wise", "Wise", Color(0xFFD4E157), Color(0xFF9E9D24)),
+    PAYPAL("paypal", "PayPal", Color(0xFF90A4AE), Color(0xFF37474F)),
     OTHER("", "", Color(0xFF8C8C8C), Color(0xFF7A7676)),
 }
 

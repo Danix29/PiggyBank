@@ -24,8 +24,11 @@ import io.github.danix29.piggybank.data.MovementEntity
 import java.io.Serializable
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlin.math.abs
 
 enum class Direction(val label: String) { ALL("Todos"), EXPENSES("Gastos"), INCOME("Ingresos"), REVIEW("Por revisar") }
+
+enum class Sort(val label: String) { DATE("Fecha"), AMOUNT("Importe"), SHOP("Comercio") }
 
 enum class Period(val label: String, val back: Long?) { ALL("Siempre", null), THIS_MONTH("Este mes", 0), LAST_MONTH("Mes anterior", 1) }
 
@@ -35,6 +38,13 @@ data class Filter(
     val accountId: String? = null,
     val category: Category? = null,
     val period: Period = Period.ALL,
+    val tag: String? = null,
+    /** Absolute amounts, in cents. */
+    val minMinor: Long? = null,
+    val maxMinor: Long? = null,
+    val from: LocalDate? = null,
+    val to: LocalDate? = null,
+    val sort: Sort = Sort.DATE,
 ) : Serializable {
     val isActive: Boolean get() = copy(query = query.trim()) != Filter()
 }
@@ -46,17 +56,24 @@ data class Filter(
 fun UiState.filtered(filter: Filter, today: LocalDate): List<MovementEntity> {
     val words = filter.query.trim().lowercase()
     val month = filter.period.back?.let { YearMonth.from(today).minusMonths(it) }
-    return movements.filter {
+    val matching = movements.filter {
         val income = it.amountMinor > 0 && !it.refund
         val counts = !it.internal || filter.category != null
         when (filter.direction) {
             Direction.ALL -> true
             Direction.EXPENSES -> !income && counts
             Direction.INCOME -> income && counts
-            Direction.REVIEW -> it.pending
-        } && (filter.accountId == null || it.accountId == filter.accountId) && (filter.category == null || it.category == filter.category) &&
+            Direction.REVIEW -> it.pending && !it.provisional
+        } && (filter.tag == null || filter.tag in tags[it.id].orEmpty()) &&
+            (filter.minMinor == null || abs(it.amountMinor) >= filter.minMinor) && (filter.maxMinor == null || abs(it.amountMinor) <= filter.maxMinor) &&
+            (filter.from == null || !it.date(zone).isBefore(filter.from)) && (filter.to == null || !it.date(zone).isAfter(filter.to)) && (filter.accountId == null || it.accountId == filter.accountId) && (filter.category == null || it.category == filter.category) &&
             (month == null || YearMonth.from(it.date(zone)) == month) &&
-            (words.isEmpty() || words in "${it.concept} ${it.note} ${it.category.label} ${accountLabel(it.accountId).orEmpty()}".lowercase())
+            (words.isEmpty() || words in "${it.concept} ${it.note} ${it.category.label} ${accountLabel(it.accountId).orEmpty()} ${tags[it.id].orEmpty().joinToString(" ")}".lowercase())
+    }
+    return when (filter.sort) {
+        Sort.DATE -> matching
+        Sort.AMOUNT -> matching.sortedByDescending { abs(it.amountMinor) }
+        Sort.SHOP -> matching.sortedBy { it.concept.lowercase() }
     }
 }
 
@@ -65,7 +82,7 @@ fun totalOf(movements: List<MovementEntity>, filter: Filter): Long =
     movements.filter { it.currency == EUR && (!it.pending || filter.direction == Direction.REVIEW) }.sumOf { it.amountMinor }
 
 @Composable
-fun FilterRow(filter: Filter, state: UiState, onChange: (Filter) -> Unit) = Row(
+fun FilterRow(filter: Filter, state: UiState, onMore: () -> Unit = {}, onChange: (Filter) -> Unit) = Row(
     Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
 ) {
     Direction.entries.drop(1).forEach { direction ->
@@ -79,6 +96,8 @@ fun FilterRow(filter: Filter, state: UiState, onChange: (Filter) -> Unit) = Row(
     val accounts = groupAccounts(state.shownAccounts, state.balances).flatMap { it.accounts }
     PickerChip("Cuenta", accounts, accounts.find { it.id == filter.accountId }, { it.label }) { onChange(filter.copy(accountId = it?.id)) }
     PickerChip("Categoría", Category.entries, filter.category, { "${it.icon} ${it.label}" }) { onChange(filter.copy(category = it)) }
+    if (state.allTags.isNotEmpty()) PickerChip("Etiqueta", state.allTags, filter.tag, { "#$it" }) { onChange(filter.copy(tag = it)) }
+    FilterChip(filter.minMinor != null || filter.maxMinor != null || filter.from != null || filter.to != null || filter.sort != Sort.DATE, onMore, { Text("Más…") })
     if (filter.copy(query = "").isActive) TextButton(onClick = { onChange(Filter(query = filter.query)) }) { Text("Quitar filtros") }
 }
 
