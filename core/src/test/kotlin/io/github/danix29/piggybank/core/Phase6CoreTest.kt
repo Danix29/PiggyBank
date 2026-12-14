@@ -1,0 +1,118 @@
+package io.github.danix29.piggybank.core
+
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.YearMonth
+import org.junit.Test
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+
+class Phase6CoreTest {
+    private var next = 1L
+    private fun spend(date: String, euros: Long, category: Category = Category.FOOD, name: String = "Tienda", fixed: Boolean = false, tags: Set<String> = emptySet(), sub: String? = null) =
+        Spend(next++, LocalDate.parse(date), euros * 100, category, name, merchantKey(name), fixed = fixed, tags = tags, subcategory = sub)
+
+    @Test fun `compares categories of two periods with the biggest change first`() {
+        val a = listOf(spend("2026-01-05", 100, Category.FOOD), spend("2026-01-06", 50, Category.GROCERIES))
+        val b = listOf(spend("2026-02-05", 160, Category.FOOD), spend("2026-02-06", 40, Category.TRAVEL))
+        val result = compare(a, b)
+        assertEquals(Category.FOOD, result.first().category)
+        assertEquals(60, result.first().percent)
+        assertNull(result.first { it.category == Category.TRAVEL }.percent)
+        assertEquals(-50_00L, result.first { it.category == Category.GROCERIES }.delta)
+    }
+
+    @Test fun `trend compares the last half with the first and averages the months`() {
+        val spends = listOf(spend("2026-01-10", 10), spend("2026-02-10", 10), spend("2026-03-10", 40), spend("2026-04-10", 40))
+        val up = categoryTrend(spends, Category.FOOD, YearMonth.of(2026, 4), 4)
+        assertEquals(Trend.UP, up.trend)
+        assertEquals(25_00L, up.average)
+        assertEquals(listOf(10_00L, 10_00L, 40_00L, 40_00L), up.series)
+        assertEquals(Trend.FLAT, categoryTrend(spends.take(2), Category.FOOD, YearMonth.of(2026, 2), 2).trend)
+        assertEquals(Trend.DOWN, categoryTrend(spends.reversed().let { listOf(spend("2026-01-10", 40), spend("2026-02-10", 40), spend("2026-03-10", 5), spend("2026-04-10", 5)) }, null, YearMonth.of(2026, 4), 4).trend)
+    }
+
+    @Test fun `merchant card and top merchants`() {
+        val spends = listOf(
+            spend("2026-01-01", 10, name = "Mercadona 123"), spend("2026-02-01", 30, name = "MERCADONA S.A."),
+            spend("2026-02-02", 100, name = "Ikea"), spend("2025-02-02", 999, name = "Viejo"),
+        )
+        val card = merchantCard(spends, merchantKey("Mercadona"))!!
+        assertEquals(2, card.count)
+        assertEquals(20_00L, card.average)
+        assertEquals(LocalDate.parse("2026-01-01"), card.first)
+        assertEquals(listOf("Ikea", "MERCADONA S.A."), topMerchants(spends, 2026).map { it.name })
+        assertNull(merchantCard(spends, ""))
+    }
+
+    @Test fun `weekly summary covers the last full week and shows once per week`() {
+        val today = LocalDate.parse("2026-12-14") // monday
+        val spends = listOf(spend("2026-12-07", 30, Category.GROCERIES), spend("2026-12-13", 70, Category.FOOD), spend("2026-12-06", 20), spend("2026-12-14", 500))
+        val week = weeklySummary(spends, today)
+        assertEquals(100_00L, week.spent)
+        assertEquals(20_00L, week.before)
+        assertEquals(Category.FOOD, week.top)
+        assertEquals(70_00L, week.biggest!!.minor)
+        assertTrue(weeklyCardDue(today, null))
+        assertTrue(!weeklyCardDue(today.plusDays(3), weeklyCardMonday(today)))
+        assertTrue(weeklyCardDue(today.plusDays(7), weeklyCardMonday(today)))
+    }
+
+    @Test fun `outliers need history and a clear gap`() {
+        val usual = (1..6).map { spend("2026-01-0$it", 10) }
+        val big = spend("2026-01-09", 200)
+        assertEquals(setOf(big.id), outliers(usual + big))
+        assertTrue(outliers(usual.take(3) + big).isEmpty())
+        assertTrue(outliers(usual + spend("2026-01-09", 40)).isEmpty())
+    }
+
+    @Test fun `fixed and variable split adds up`() {
+        val split = fixedVariable(listOf(spend("2026-01-01", 600, fixed = true), spend("2026-01-02", 400)))
+        assertEquals(60, split.fixedPercent)
+        assertEquals(1000_00L, split.total)
+        assertEquals(0, fixedVariable(emptyList()).fixedPercent)
+    }
+
+    @Test fun `savings rate is empty without income`() {
+        val points = savingsRate(listOf(MonthPoint(YearMonth.of(2026, 1), 2000_00, 1500_00), MonthPoint(YearMonth.of(2026, 2), 0, 100_00)))
+        assertEquals(25, points[0].percent)
+        assertNull(points[1].percent)
+        assertEquals(-100_00L, points[1].saved)
+    }
+
+    @Test fun `weekday spending averages per occurrence`() {
+        val monday = LocalDate.parse("2026-12-07")
+        val spends = listOf(spend("2026-12-07", 20), spend("2026-12-14", 40), spend("2026-12-09", 5))
+        val result = spendingByWeekday(spends, monday, monday.plusDays(13))
+        assertEquals(60_00L, result.first { it.day == DayOfWeek.MONDAY }.total)
+        assertEquals(30_00L, result.first { it.day == DayOfWeek.MONDAY }.average)
+        assertEquals(0L, result.first { it.day == DayOfWeek.SUNDAY }.total)
+        assertEquals(7, spendingByWeekday(spends, monday, monday.minusDays(1)).size)
+    }
+
+    @Test fun `year to date accumulates by month`() {
+        val spends = listOf(spend("2026-01-10", 10), spend("2026-03-10", 30), spend("2025-12-31", 999))
+        assertEquals(listOf(10_00L, 10_00L, 40_00L), yearToDate(spends, 2026, 3))
+    }
+
+    @Test fun `area cost groups by own category then tag then category`() {
+        val car = Area("Coche", tags = setOf("coche"), categories = setOf(Category.TRANSPORT))
+        val spends = listOf(
+            spend("2026-01-10", 60, Category.TRANSPORT, sub = "Combustible"), spend("2026-02-10", 40, Category.TRANSPORT, sub = "Combustible"),
+            spend("2026-03-10", 300, Category.OTHER, tags = setOf("coche")), spend("2026-03-11", 20, Category.TRANSPORT),
+            spend("2026-03-12", 5, Category.FOOD),
+        )
+        val cost = areaCost(spends, car, 2026)
+        assertEquals(420_00L, cost.total)
+        assertEquals(listOf("coche" to 300_00L, "Combustible" to 100_00L, "Transporte/Parking" to 20_00L), cost.parts)
+    }
+
+    @Test fun `filters by account and period`() {
+        val a = spend("2026-01-10", 10).copy(accountId = "x")
+        val b = spend("2026-02-10", 10).copy(accountId = "y")
+        assertEquals(listOf(a), listOf(a, b).ofAccounts(setOf("x")))
+        assertEquals(2, listOf(a, b).ofAccounts(emptySet()).size)
+        assertEquals(listOf(b), listOf(a, b).inMonth(YearMonth.of(2026, 2)))
+    }
+}
