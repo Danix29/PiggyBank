@@ -5,7 +5,7 @@
  */
 const SECRET_SHA256 = '__SECRET_SHA256__';
 const SHEET_NAME = 'Movimientos';
-const HEADER = ['ID', 'Orden', 'Borrado', 'Fecha', 'Concepto', 'Categoría', 'Tipo', 'Importe', 'Cuenta', 'Interno', 'Cambio'];
+const HEADER = ['ID', 'Orden', 'Borrado', 'Fecha', 'Concepto', 'Categoría', 'Tipo', 'Importe', 'Cuenta', 'Interno', 'Cambio', 'Nota'];
 const MAX_CHANGES = 200;
 const PAGE = 500;
 const KNOWN_ERRORS = ['bad changes', 'bad change'];
@@ -52,9 +52,11 @@ function push(changes) {
     const index = rowOf.get(change.uid);
     if (index !== undefined && Number(known[index][10]) >= change.changedAt) return;
     order += 1;
+    // Versions of the app without notes do not send one, which is not the same as deleting it.
+    const note = change.note === undefined ? (index === undefined ? '' : String(known[index][11] || '')) : change.note;
     const row = [
       text(change.uid), order, change.deleted, text(change.date), text(change.concept), text(change.category),
-      text(change.type), change.amountMinor / 100, text(change.account), change.internal, change.changedAt,
+      text(change.type), change.amountMinor / 100, text(change.account), change.internal, change.changedAt, note ? text(note) : '',
     ];
     if (index === undefined) {
       rowOf.set(change.uid, known.length);
@@ -89,7 +91,7 @@ function pull(since) {
     more: changed.length > PAGE,
     changes: changed.slice(0, PAGE).map((row) => ({
       uid: row[0], order: Number(row[1]), deleted: row[2] === true, date: row[3], concept: String(row[4]),
-      category: row[5], type: row[6], amountMinor: Math.round(row[7] * 100), account: row[8], internal: row[9] === true,
+      category: row[5], type: row[6], amountMinor: Math.round(row[7] * 100), account: row[8], internal: row[9] === true, note: String(row[11] || ''),
     })),
   };
 }
@@ -98,7 +100,8 @@ function validate(change) {
   const valid = change && /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/.test(change.uid) && Number.isSafeInteger(change.changedAt) &&
     typeof change.deleted === 'boolean' && Number.isSafeInteger(change.amountMinor) &&
     typeof change.internal === 'boolean' && /^\d{4}-\d{2}-\d{2}$/.test(change.date) &&
-    ['concept', 'category', 'type', 'account'].every((key) => typeof change[key] === 'string' && change[key].length <= 300);
+    ['concept', 'category', 'type', 'account'].every((key) => typeof change[key] === 'string' && change[key].length <= 300) &&
+    (change.note === undefined || (typeof change.note === 'string' && change.note.length <= 300));
   if (!valid) throw new Error('bad change');
 }
 
@@ -113,7 +116,11 @@ function openSheet() {
   if (sheet.getLastRow() === 0) {
     sheet.appendRow(HEADER);
     sheet.setFrozenRows(1);
+    return sheet;
   }
+  // A sheet from before the notes gains the title of its new column.
+  const header = sheet.getRange(1, 1, 1, HEADER.length);
+  if (!header.getValues()[0][HEADER.length - 1]) header.setValues([HEADER]);
   return sheet;
 }
 

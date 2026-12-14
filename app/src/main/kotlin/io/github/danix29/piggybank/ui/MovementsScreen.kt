@@ -34,6 +34,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.danix29.piggybank.SPANISH
 import io.github.danix29.piggybank.core.Category
+import io.github.danix29.piggybank.data.MAX_NOTE
 import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.formatMoney
 import io.github.danix29.piggybank.formatSigned
@@ -122,6 +123,9 @@ fun MovementSheet(movement: MovementEntity, state: UiState, act: Act, onClose: (
             Text("¿De qué inversión?", fontWeight = FontWeight.Medium)
             Choices(state.assets, state.assets.find { it.id == movement.assetId }, { it.name }) { act { assignContributions(listOf(movement.id), it.id) } }
         }
+        var note by rememberSaveable { mutableStateOf(movement.note) }
+        NoteField(note) { note = it }
+        if (note.trim() != movement.note) SecondaryButton("Guardar nota") { act { setNote(movement.id, note) } }
         Column {
             TextButton(onClick = { editing = true }) { Text("Editar") }
             if (movement.amountMinor < 0 && movement.accountId != null && movement.recurringId == null) {
@@ -137,12 +141,17 @@ fun MovementSheet(movement: MovementEntity, state: UiState, act: Act, onClose: (
 }
 
 @Composable
+private fun NoteField(value: String, onChange: (String) -> Unit) =
+    OutlinedTextField(value, { onChange(it.take(MAX_NOTE)) }, Modifier.fillMaxWidth(), label = { Text("Nota") }, maxLines = 3)
+
+@Composable
 fun MovementEditor(movement: MovementEntity?, state: UiState, act: Act, onClose: () -> Unit) {
     var income by rememberSaveable { mutableStateOf((movement?.amountMinor ?: -1) > 0) }
     var amount by rememberSaveable { mutableStateOf(movement?.takeIf { it.currency == "EUR" }?.let { typed(it.amountMinor) }.orEmpty()) }
     var concept by rememberSaveable { mutableStateOf(movement?.concept.orEmpty()) }
     var account by rememberSaveable { mutableStateOf(movement?.accountId ?: if (movement == null) "cash" else null) }
     var category by rememberSaveable { mutableStateOf(movement?.category ?: Category.OTHER) }
+    var note by rememberSaveable { mutableStateOf("") }
     var date by rememberSaveable { mutableStateOf((movement?.date(state.zone) ?: LocalDate.now()).format(typedDate)) }
     val minor = parseTypedAmount(amount)?.takeIf { it > 0 }
     val day = parseTypedDate(date)
@@ -154,6 +163,7 @@ fun MovementEditor(movement: MovementEntity?, state: UiState, act: Act, onClose:
         OutlinedTextField(concept, { concept = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Concepto") })
         DateField(date) { date = it }
         Choices(groupAccounts(state.shownAccounts, state.balances).flatMap { it.accounts }, state.accounts.find { it.id == account }, { it.label }, icon = { BankDot(bankOf(it.id)) }) { account = it.id }
+        if (movement == null) NoteField(note) { note = it }
         if (movement == null) Choices(Category.entries, category, { "${it.icon} ${it.label}" }) { category = it }
         Row {
             Button(
@@ -163,7 +173,7 @@ fun MovementEditor(movement: MovementEntity?, state: UiState, act: Act, onClose:
                     act {
                         if (movement == null) {
                             val at = if (day == LocalDate.now()) System.currentTimeMillis() else noonOf(day!!, state.zone)
-                            addManual(signed, concept, category, account, at)
+                            addManual(signed, concept, category, account, at, note)
                         } else {
                             val at = if (day == movement.date(state.zone)) movement.at else noonOf(day!!, state.zone)
                             update(movement.id, signed, concept, account, at)

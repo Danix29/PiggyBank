@@ -263,4 +263,13 @@ class LedgerTest {
         pair(noon + 120 * minute)
         assertEquals(1, all().count { it.reviewOf != null })
     }
+
+    @Test fun `joining two payments keeps the note`() = runBlocking {
+        ledger.ingest(wallet(title = "LA TASCA"))
+        ledger.ingest(bank("Compra de 1,50 € en HOSTELERIA NORTE", at = noon + minute))
+        val doubt = all().single { it.reviewOf != null }
+        ledger.setNote(doubt.id, "cena")
+        ledger.resolveReview(doubt.id, same = true)
+        assertEquals("cena", only().note)
+    }
 }

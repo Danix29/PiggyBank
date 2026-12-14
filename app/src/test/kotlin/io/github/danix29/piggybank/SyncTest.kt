@@ -59,6 +59,19 @@ class SyncTest {
         Unit
     }
 
+    @Test fun `a note travels and does not stop the notices from correcting the rest`() = runBlocking {
+        buy()
+        val id = dao.movements().single().id
+        ledger.setNote(id, "  con Ana\n y Luis  ")
+        sendPending(db, zone) { assertEquals("con Ana y Luis", it.single().note) }
+        assertFalse(dao.movements().single().fixed)
+        ledger.setNote(id, "x".repeat(500))
+        assertEquals(200, dao.movements().single().note.length)
+        ledger.setNote(id, " ")
+        sendPending(db, zone) { assertEquals("", it.single().note) }
+        Unit
+    }
+
     @Test fun `a long queue goes out in order and in batches`() = runBlocking {
         repeat(450) { ledger.addManual(-1L - it, "Pago $it", Category.OTHER, "b100", noon) }
         val batches = mutableListOf<List<Change>>()

@@ -96,7 +96,7 @@ def _dress(sheet: Any, row: int, model: int | None) -> None:
 
 
 def _write(sheet: Any, row: int, change: Change, config: Config, date_format: str) -> None:
-    """Two blocks instead of ten cells, around the notes, which belong to the user."""
+    """Two blocks instead of ten cells, around the notes, where only a note written in the app is copied."""
     amount = change.amount_minor / 100
     sheet.Range(sheet.Cells(row, DATE), sheet.Cells(row, WEIGHT)).Value = ((
         excel_day(change.date), config.icons.get(change.category, ""), _text(change.concept),
@@ -104,6 +104,8 @@ def _write(sheet: Any, row: int, change: Change, config: Config, date_format: st
         "SI" if change.internal else "NO", "▮" * max(1, round(abs(amount) / _EURO_PER_BAR)),
     ),)
     sheet.Range(sheet.Cells(row, ACCOUNT), sheet.Cells(row, UID)).Value = ((_text(change.account), _text(change.uid)),)
+    if change.note:
+        sheet.Cells(row, NOTES).Value = _text(change.note)
     sheet.Cells(row, DATE).NumberFormatLocal = date_format
 
 
