@@ -4,5 +4,4 @@
 -dontwarn org.bouncycastle.**
 -dontwarn com.gemalto.jp2.**
 
-# It looks up some of its classes by name. A little more size is better than a statement that fails only once published.
--keep class com.tom_roush.** { *; }
+# The only classes it creates by reflection are kept by the rules inside its own package (proguard.txt of the AAR).

@@ -23,6 +23,8 @@ class UnreadableStatement(message: String) : Exception(message)
 object StatementReader {
     private const val MAX_BYTES = 10L * 1024 * 1024
     private const val MAX_PAGES = 200
+    private const val PDF_MEMORY = 2L * 1024 * 1024
+    private const val SCRATCH = "PDFBox"
 
     fun read(context: Context, uri: Uri): Statement {
         val bytes = try {
@@ -44,9 +46,11 @@ object StatementReader {
 
     private fun ByteArray.startsWith(mark: String) = size >= mark.length && mark.indices.all { this[it] == mark[it].code.toByte() }
 
+    /** What does not fit in [PDF_MEMORY] goes to a private temporary file, deleted when the document is closed. */
     private fun pdfLines(context: Context, bytes: ByteArray): List<String> = try {
         PDFBoxResourceLoader.init(context.applicationContext)
-        PDDocument.load(bytes, "", null, null, MemoryUsageSetting.setupMainMemoryOnly()).use { document ->
+        val memory = MemoryUsageSetting.setupMixed(PDF_MEMORY).setTempDir(context.cacheDir)
+        PDDocument.load(bytes, "", null, null, memory).use { document ->
             if (document.numberOfPages > MAX_PAGES) throw UnreadableStatement("El PDF tiene demasiadas páginas. Descarga un periodo más corto.")
             // By position: many banks draw the columns in another order.
             PDFTextStripper().apply { sortByPosition = true }.getText(document).lines()
@@ -60,6 +64,11 @@ object StatementReader {
     } catch (_: LinkageError) {
         // The libraries for encrypted files are not part of the app.
         throw UnreadableStatement("El PDF está protegido. Guarda una copia sin protección.")
+    } catch (_: OutOfMemoryError) {
+        throw UnreadableStatement("El PDF es demasiado grande para leerlo en el móvil. Descarga un periodo más corto.")
+    } finally {
+        // Also the ones left by a process that was killed halfway.
+        context.cacheDir.listFiles { file -> file.name.startsWith(SCRATCH) }?.forEach { it.delete() }
     }
 
     /** Spanish banks still export in the old Windows encoding. */

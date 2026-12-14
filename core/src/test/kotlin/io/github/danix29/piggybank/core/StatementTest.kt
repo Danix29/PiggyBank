@@ -99,4 +99,16 @@ class StatementTest {
     @Test(timeout = 5_000) fun `hostile lines do not hang`() {
         assertNull(StatementParser.fromLines(List(200) { "13/12/2026 " + "1.".repeat(5_000) + "a" }))
     }
+
+    @Test(timeout = 10_000) fun `an unclosed quote does not swallow memory`() {
+        val csv = "Fecha;Concepto;Importe;Saldo\n13/12/2026;Tienda;-1,00;9,00\n14/12/2026;\"" + "x;y\n".repeat(2_500_000)
+        assertEquals(listOf("Tienda"), StatementParser.fromCsv(csv)!!.rows.map { it.concept })
+    }
+
+    @Test fun `giant cells and endless columns are cut`() {
+        val giant = "Fecha;Concepto;Importe\n13/12/2026;\"" + "y".repeat(200_000) + "\";-1,00\n"
+        assertEquals(120, StatementParser.fromCsv(giant)!!.rows.single().concept.length)
+        val wide = "Fecha;Concepto;Importe" + ";x".repeat(5_000) + "\n13/12/2026;Tienda;-1,00" + ";1".repeat(5_000) + "\n"
+        assertEquals(-100L, StatementParser.fromCsv(wide)!!.rows.single().amountMinor)
+    }
 }
