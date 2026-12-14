@@ -27,6 +27,12 @@ class Config:
     """Category in the app -> category in the workbook, when they differ."""
     labels: dict[str, str] = field(default_factory=dict)
     icons: dict[str, str] = field(default_factory=dict)
+    """Titles of the columns the tool writes. When set, a sheet whose header changed is not touched."""
+    header: list[str] = field(default_factory=list)
+    """Sheet of the workbook that receives the summary of the investments."""
+    investments: str = "Inversiones"
+    """Runs in a row that failed; the Windows notice comes only at the third."""
+    failures: int = 0
 
     @classmethod
     def load(cls, path: Path = CONFIG) -> Config:

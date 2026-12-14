@@ -255,3 +255,129 @@ def test_secret_is_stored_encrypted(tmp_path: Path) -> None:
     config.save(tmp_path / "c.json")
     assert "very-secret" not in (tmp_path / "c.json").read_text(encoding="utf-8")
     assert Config.load(tmp_path / "c.json").get_secret() == "very-secret"
+
+
+# ---------- phase 6: edits from the workbook, investments, header, dry run, notices, pairing
+
+from piggybank_desktop import __main__ as main_module  # noqa: E402
+from piggybank_desktop.bridge import Holding  # noqa: E402
+from piggybank_desktop.edits import Edit, EditState, detect_edits  # noqa: E402
+from piggybank_desktop.notify import should_notify  # noqa: E402
+
+
+class SpyBridge(FakeBridge):
+    def __init__(self, *changes: Change, holdings: list | None = None) -> None:
+        super().__init__(*changes)
+        self.sent: list[Edit] = []
+        self.holdings = holdings or []
+
+    def send_edits(self, edits: list) -> int:
+        self.sent += edits
+        return len(edits)
+
+    def investments(self) -> list:
+        return self.holdings
+
+
+def stateful(path: Path, bridge: SpyBridge, state: EditState, **config_rest: object) -> tuple[dict, Config]:
+    config = Config(str(path), SHEET, labels={"Inversión": "Inversión (X)"}, icons={"Inversión": "📈"}, **config_rest)
+    return sync_module.sync(config, bridge, state), config
+
+
+def test_detect_edits_ignores_rows_never_seen_and_reports_changes() -> None:
+    config = Config("x", "y", labels={"Comida/Ocio": "Comida (X)"})
+    row = lambda uid, category, note: (None,) * 3 + (category,) + (None,) * 4 + (note, None, uid)  # noqa: E731
+    edits, seen = detect_edits([row("a", "Otros", "n"), row("", "x", "x")], {}, config, 5)
+    assert edits == [] and seen == {"a": ["Otros", "n", ""]}
+    edits, seen = detect_edits([row("a", "Comida (X)", "n"), row("b", "Otros", "")], seen, config, 7)
+    assert edits == [Edit("a", 7, "Comida/Ocio", None)] and seen["b"] == ["Otros", "", ""]
+    edits, _ = detect_edits([row("a", "", "nueva")], seen, config, 9)
+    assert edits == [Edit("a", 9, None, "nueva")], "a cleared category is not an edit"
+
+
+def test_edit_made_in_excel_goes_to_the_sheet_once(book: Path) -> None:
+    state, bridge = EditState(), SpyBridge()
+    stateful(book, bridge, state)  # first run only notes down how the rows look
+    assert bridge.sent == [] and state.seen["h1"][0] == "Otros"
+    wb = openpyxl.load_workbook(book)
+    wb[SHEET].cell(4, 4).value, wb[SHEET].cell(5, 9).value = "Gaming", "mi cambio"
+    wb.save(book)
+    stateful(book, bridge, state)
+    assert sorted((e.uid, e.category, e.note) for e in bridge.sent) == [("h0", None, "mi cambio"), ("h1", "Gaming", None)]
+    sent = len(bridge.sent)
+    stateful(book, bridge, state)
+    assert len(bridge.sent) == sent, "the same edit is not sent twice"
+
+
+def test_the_note_of_the_user_is_not_replaced_by_the_one_of_the_app(book: Path) -> None:
+    state = EditState()
+    stateful(book, SpyBridge(), state)
+    config = Config(str(book), SHEET)
+    sync_module.sync(config, SpyBridge(change("h1", 1, note="de la app"), change("n1", 2, note="nueva")), state)
+    found = {row[10]: row[8] for row in rows(book)}
+    assert found["h1"] == "mi nota", "the cell already had a note of the user"
+    assert found["n1"] == "nueva"
+    sync_module.sync(config, SpyBridge(change("n1", 3, note="cambiada en la app")), state)
+    assert {row[10]: row[8] for row in rows(book)}["n1"] == "cambiada en la app", "its own earlier note can be updated"
+
+
+def test_dry_run_writes_nothing(book: Path) -> None:
+    before = book.read_bytes()
+    config = Config(str(book), SHEET)
+    result = sync_module.sync(config, SpyBridge(change()), EditState(), dry_run=True)
+    assert result["pending"] == 1 and book.read_bytes() == before and config.since == 0
+
+
+def test_investments_tab_is_created_and_not_rewritten_when_equal(book: Path) -> None:
+    holdings = [Holding("Fondo Uno", "Fondo", "Banco Uno", 10_000, 12_000, 2.5, "", "2026-12-14"), Holding("=Plan", "Plan", "Banco Uno", 5_000, 4_000, 0.0, "", "2026-12-14")]
+    state = EditState()
+    stateful(book, SpyBridge(holdings=holdings), state)
+    sheet = openpyxl.load_workbook(book)["Inversiones"]
+    assert [sheet.cell(r, 1).value for r in range(1, 5)] == ["Nombre", "Fondo Uno", "=Plan", "Total"]
+    assert sheet.cell(2, 1).data_type != "f" and sheet.cell(4, 5).value == 160
+    stamp = book.stat().st_mtime_ns
+    stateful(book, SpyBridge(holdings=holdings), state)
+    assert book.stat().st_mtime_ns == stamp
+
+
+def test_changed_columns_stop_the_writing(book: Path) -> None:
+    config = Config(str(book), SHEET, header=["Fecha", "x", "Concepto", "Categoría", "Tipo", "Importe", "Interno", "Peso", "Notas", "Cuenta", "ID"])
+    before = book.read_bytes()
+    with pytest.raises(WorkbookDamaged):
+        sync_module.sync(config, FakeBridge(change()))
+    assert book.read_bytes() == before
+
+
+def test_the_notice_comes_only_at_the_third_failure() -> None:
+    assert [should_notify(n) for n in range(0, 6)] == [False, False, False, True, False, False]
+
+
+def test_pairing_code_carries_the_address_and_the_secret_only() -> None:
+    payload = main_module.pairing_payload(URL, "abc123")
+    assert payload == "piggybank://pair?u=https%3A%2F%2Fscript.google.com%2Fmacros%2Fs%2Fabc%2Fexec&k=abc123"
+
+
+def test_bridge_sends_edits_in_batches_and_reads_investments(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict] = []
+
+    def fake(request: object, timeout: float) -> Response:
+        body = json.loads(request.data)  # type: ignore[attr-defined]
+        calls.append(body)
+        if body["action"] == "edits":
+            return Response({"ok": True, "applied": len(body["edits"])})
+        return Response({"ok": True, "rows": [{"name": "A", "type": "Fondo", "account": "B", "investedMinor": 1, "valueMinor": 2, "units": 3}]})
+
+    monkeypatch.setattr(bridge_module.urllib.request, "urlopen", fake)
+    bridge = Bridge(URL, "s")
+    assert bridge.send_edits([Edit(f"u{i}", 1, "Otros", None) for i in range(201)]) == 201
+    assert [len(c["edits"]) for c in calls] == [200, 1] and "note" not in calls[0]["edits"][0]
+    assert bridge.investments() == [Holding("A", "Fondo", "B", 1, 2, 3.0, "", "")]
+
+
+def test_state_survives_a_bad_file(tmp_path: Path) -> None:
+    path = tmp_path / "s.json"
+    path.write_text("no json", encoding="utf-8")
+    assert EditState.load(path).seen == {}
+    state = EditState({"a": ["x", "y", ""]}, "d")
+    state.save(path)
+    assert EditState.load(path).seen == {"a": ["x", "y", ""]}

@@ -26,8 +26,10 @@ function start({ code = source, broken = false, grid = 1000 } = {}) {
     let maxRows = grid;
     return {
       getMaxRows: () => maxRows, insertRowsAfter: (_, n) => { maxRows += n; },
-      rows, getLastRow: () => rows.length, setFrozenRows() {}, appendRow: (row) => rows.push(row.map(store)),
+      rows, setFrozenRows() {}, appendRow: (row) => rows.push(row.map(store)), clear: () => { rows.length = 0; },
+      getLastRow: () => { let n = rows.length; while (n > 0 && (!rows[n - 1] || rows[n - 1].every((v) => v === '' || v === undefined))) n--; return n; },
       getRange: (r, c, n, w) => ({
+        clearContent: () => { for (let i = 0; i < n; i++) rows[r - 1 + i] = []; },
         getValues: () => rows.slice(r - 1, r - 1 + n).map((row) => row.slice(c - 1, c - 1 + w)),
         setValues: (values) => { calls.push(n); if (r + n - 1 > maxRows) throw new Error('out of the grid'); values.forEach((row, i) => { rows[r - 1 + i] = row.map(store); }); },
       }),
@@ -48,7 +50,7 @@ function start({ code = source, broken = false, grid = 1000 } = {}) {
   });
   vm.runInContext(code, context);
   const post = (body) => context.doPost({ postData: { contents: typeof body === 'string' ? body : JSON.stringify(body) } });
-  return { post, call: (action, rest) => post({ secret: SECRET, action, ...rest }), rows: () => sheets.get('Movimientos')?.rows ?? [], written, calls };
+  return { post, call: (action, rest) => post({ secret: SECRET, action, ...rest }), rows: (name = 'Movimientos') => sheets.get(name)?.rows ?? [], written, calls };
 }
 
 const change = (uid, rest = {}) => ({
@@ -191,4 +193,63 @@ test('a compressed list is accepted and checked like a plain one', () => {
   assert.equal(post({ secret: SECRET, action: 'push', gz: pack('x'.repeat(1_100_000)) }).error, 'bad request');
   assert.equal(post({ secret: 'nope', action: 'push', gz: pack([change('c')]) }).error, 'denied');
   assert.equal(call('pull', { since: 0 }).changes.length, 2);
+});
+
+const edit = (uid, rest = {}) => ({ uid, editedAt: 10, ...rest });
+
+test('an edit from the workbook changes the category and keeps its own note apart from the phone note', () => {
+  const { call, rows } = start();
+  call('push', { changes: [change('a', { note: 'de la app' })] });
+  assert.deepEqual(call('edits', { edits: [edit('a', { category: 'Comida/Ocio', note: 'del Excel' })] }), { ok: true, applied: 1 });
+  assert.deepEqual([rows()[1][5], rows()[1][11], rows()[1][12], rows()[1][13]], ['Comida/Ocio', 'de la app', 'del Excel', 10]);
+  assert.deepEqual(call('pullEdits', { since: 0 }).edits, [{ uid: 'a', category: 'Comida/Ocio', note: 'del Excel', editedAt: 10 }]);
+  assert.deepEqual(call('pullEdits', { since: 10 }).edits, []);
+});
+
+test('the workbook never overwrites a newer change of the phone, and the phone keeps the notes of the workbook', () => {
+  const { call, rows } = start();
+  call('push', { changes: [change('a', { changedAt: 20, category: 'Otros' })] });
+  assert.equal(call('edits', { edits: [edit('a', { category: 'Gaming' })] }).applied, 0);
+  assert.equal(rows()[1][5], 'Otros');
+  call('push', { changes: [change('b', { changedAt: 1 })] });
+  call('edits', { edits: [edit('b', { note: 'mía' })] });
+  call('push', { changes: [change('b', { changedAt: 30, concept: 'Nuevo' })] });
+  assert.deepEqual([rows()[2][4], rows()[2][12], rows()[2][13]], ['Nuevo', 'mía', 10]);
+  assert.equal(call('edits', { edits: [edit('zzz', { category: 'Gaming' })] }).applied, 0);
+});
+
+test('invalid edits are rejected whole', () => {
+  const { call } = start();
+  call('push', { changes: [change('a')] });
+  for (const bad of [{ uid: '=x' }, { editedAt: 1.5 }, { category: 5 }, { note: 'x'.repeat(301) }]) assert.equal(call('edits', { edits: [edit('a'), edit('a', bad)] }).error, 'bad edits');
+  assert.equal(call('edits', { edits: Array.from({ length: 201 }, () => edit('a')) }).error, 'bad edits');
+});
+
+test('the investments tab is written whole, with a total, and read back', () => {
+  const { call, rows } = start();
+  const row = (name, invested, value) => ({ name, type: 'Fondo', account: 'MyInvestor', symbol: '', investedMinor: invested, valueMinor: value, units: 2.5 });
+  assert.equal(call('investments', { rows: [row('Uno', 100_00, 120_00), row('=Dos', 50_00, 40_00)], at: Date.UTC(2026, 11, 14) }).ok, true);
+  assert.deepEqual(rows('Inversiones').map((r) => r[0]), ['Nombre', 'Uno', '=Dos', 'Total']);
+  assert.deepEqual([rows('Inversiones')[3][3], rows('Inversiones')[3][4]], [150, 160]);
+  call('investments', { rows: [row('Solo', 1_00, 2_00)], at: 1 });
+  assert.equal(rows('Inversiones').length, 3);
+  assert.deepEqual(call('pullInvestments').rows.map((r) => [r.name, r.valueMinor]), [['Solo', 200]]);
+  for (const bad of [[{ name: 'x' }], [{ ...row('a', 1.5, 1) }], 'x']) assert.equal(call('investments', { rows: bad, at: 1 }).error, 'bad rows');
+});
+
+test('old rows move to the archive and the rest stays, as text', () => {
+  const { call, rows } = start();
+  call('push', { changes: [change('old', { date: '2020-01-05' }), change('new', { date: '2026-05-05' }), change('mid', { date: '2021-03-03' })] });
+  assert.equal(call('archive', { before: '2024-12-14' }).moved, 2);
+  assert.deepEqual(rows().slice(1).filter((r) => r.length).map((r) => [r[0], r[3]]), [['new', '2026-05-05']]);
+  assert.deepEqual(rows('Archivo').slice(1).map((r) => r[0]), ['old', 'mid']);
+  assert.equal(call('archive', { before: '2024-12-14' }).moved, 0);
+  assert.equal(call('archive', { before: 'ayer' }).error, 'bad date');
+  assert.equal(call('stats').rows, 1);
+});
+
+test('stats counts live rows and their sum', () => {
+  const { call } = start();
+  call('push', { changes: [change('a', { amountMinor: -1000 }), change('b', { amountMinor: 250 }), change('c', { deleted: true })] });
+  assert.deepEqual(call('stats'), { ok: true, rows: 2, deleted: 1, sumMinor: -750, maxOrder: 3 });
 });

@@ -89,6 +89,28 @@ def shut_down(book: Any, excel: Any) -> None:
 
 
 @contextmanager
+def peek(path: Path) -> Iterator[Any]:
+    """Opens a copy to read it. The original is never written, nor is a backup made."""
+    remove_leftovers(path)
+    ensure_closed(path)
+    work = path.with_name(f".piggybank-peek-{os.getpid()}{path.suffix}")
+    shutil.copyfile(path, work)
+    pythoncom.CoInitialize()
+    excel = book = None
+    try:
+        excel = win32com.client.DispatchEx("Excel.Application")
+        excel.Visible = excel.DisplayAlerts = excel.ScreenUpdating = excel.EnableEvents = False
+        excel.AutomationSecurity = _NO_MACROS
+        book = excel.Workbooks.Open(str(work), UpdateLinks=0, ReadOnly=True)
+        yield book
+    finally:
+        shut_down(book, excel)
+        book = excel = None
+        pythoncom.CoUninitialize()
+        work.unlink(missing_ok=True)
+
+
+@contextmanager
 def edit(path: Path) -> Iterator[Any]:
     """Opens a working copy. The original is replaced only if the block ends well and no new error shows up."""
     remove_leftovers(path)

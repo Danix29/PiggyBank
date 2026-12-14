@@ -30,6 +30,18 @@ class Change:
     note: str = ""
 
 
+@dataclass(frozen=True)
+class Holding:
+    name: str
+    type: str
+    account: str
+    invested_minor: int
+    value_minor: int
+    units: float
+    symbol: str
+    updated: str
+
+
 class Bridge:
     def __init__(self, url: str, secret: str, timeout: float = 60) -> None:
         if not URL.fullmatch(url):
@@ -55,6 +67,27 @@ class Bridge:
                 return sorted(latest.values(), key=lambda change: change.order)
             if since <= start:
                 raise BridgeError("La hoja no avanza al leer los cambios.")
+
+    def send_edits(self, edits: list) -> int:
+        """What the workbook changed. The sheet keeps whatever the phone changed later."""
+        applied = 0
+        for start in range(0, len(edits), 200):
+            batch = [{k: v for k, v in {"uid": e.uid, "editedAt": e.edited_at, "category": e.category, "note": e.note}.items() if v is not None} for e in edits[start:start + 200]]
+            applied += int(self._call("edits", edits=batch).get("applied", 0))
+        return applied
+
+    def investments(self) -> list[Holding]:
+        return [
+            Holding(r["name"], r["type"], r["account"], r["investedMinor"], r["valueMinor"], float(r["units"]), r.get("symbol", ""), r.get("updated", ""))
+            for r in self._call("pullInvestments")["rows"]
+        ]
+
+    def stats(self) -> dict:
+        reply = self._call("stats")
+        return {"rows": reply["rows"], "sum_minor": reply["sumMinor"], "deleted": reply["deleted"]}
+
+    def archive(self, before: str) -> int:
+        return int(self._call("archive", before=before)["moved"])
 
     def _call(self, action: str, **data: object) -> dict:
         body = json.dumps({"secret": self._secret, "action": action, **data}).encode()
