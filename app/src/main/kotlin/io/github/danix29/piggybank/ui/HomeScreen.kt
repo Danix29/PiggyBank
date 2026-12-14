@@ -143,6 +143,7 @@ private fun Breakdown(state: UiState, month: YearMonth, summary: MonthSummary, o
 
 @Composable
 private fun ReviewCard(movement: MovementEntity, state: UiState, act: Act, onOpen: (Long) -> Unit) = Panel(highlight = true) {
+    val remove = LocalUndoable.current
     val other = state.movement(movement.reviewOf)
     fun describe(m: MovementEntity) = listOfNotNull(
         formatMoney(m.amountMinor, m.currency), m.concept.ifEmpty { null },
@@ -179,7 +180,7 @@ private fun ReviewCard(movement: MovementEntity, state: UiState, act: Act, onOpe
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = { act { confirmDirection(movement.id, income = false) } }) { Text("Gasto") }
                 SecondaryButton("Ingreso", onClick = { act { confirmDirection(movement.id, income = true) } })
-                TextButton(onClick = { act { delete(movement.id) } }) { Text("Descartar") }
+                TextButton(onClick = { remove("Movimiento descartado") { deleteUndoable(movement.id) } }) { Text("Descartar") }
             }
         }
     }

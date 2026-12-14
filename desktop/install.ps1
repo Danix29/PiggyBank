@@ -6,6 +6,10 @@ $target = Join-Path $base 'desktop'
 $venv = Join-Path $base 'venv'
 
 New-Item -ItemType Directory -Force $target | Out-Null
+# The folder holds the secret of the sheet, the settings and the signing key: only this user and the system may open it.
+$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+icacls $base /inheritance:r /grant:r "*${me}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'No se han podido restringir los permisos de la carpeta.' }
 if (Test-Path "$target\piggybank_desktop") { Remove-Item "$target\piggybank_desktop" -Recurse -Force -Confirm:$false }
 Copy-Item "$PSScriptRoot\piggybank_desktop" $target -Recurse
 Copy-Item "$root\bridge\Code.gs" $target -Force

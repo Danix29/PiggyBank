@@ -363,6 +363,39 @@ class Ledger(
         remove(movement)
     }
 
+    /** What undoes a change. Kept in memory only for a few seconds, then it is forgotten. */
+    suspend fun deleteUndoable(id: Long): (suspend Ledger.() -> Unit)? {
+        val movement = dao.movement(id) ?: return null
+        val parts = dao.parts(id)
+        val notices = dao.noticeIdsOf(id)
+        val reviews = dao.reviewsOf(id)
+        val partner = movement.transferId?.let { dao.movement(it) }
+        delete(id)
+        return { restoreDeleted(movement, parts, notices, reviews, partner) }
+    }
+
+    private suspend fun restoreDeleted(movement: MovementEntity, parts: List<PartEntity>, notices: List<Long>, reviews: List<MovementEntity>, partner: MovementEntity?) = change {
+        if (dao.movement(movement.id) != null) return@change
+        dao.addMovement(movement)
+        parts.forEach { dao.addPart(it) }
+        if (notices.isNotEmpty()) dao.relinkNotices(notices, movement.id)
+        reviews.forEach { doubt -> dao.movement(doubt.id)?.let { put(it.copy(reviewOf = movement.id, reviewReason = doubt.reviewReason)); settle(it.id) } }
+        partner?.let { dao.movement(it.id) }?.let { put(it.copy(transferId = movement.id)); settle(it.id) }
+        recount(null, movement)
+        settle(movement.id)
+    }
+
+    suspend fun dismissSuggestionUndoable(suggestion: DismissedSuggestionEntity): suspend Ledger.() -> Unit {
+        dao.dismissSuggestion(suggestion)
+        return { dao.undismissSuggestion(suggestion.accountId, suggestion.merchantKey) }
+    }
+
+    suspend fun dismissNoticeUndoable(id: Long): (suspend Ledger.() -> Unit)? {
+        val before = dao.notice(id)?.status ?: return null
+        dao.dismissNotice(id)
+        return { dao.setNoticeStatus(id, before) }
+    }
+
     private suspend fun remove(movement: MovementEntity) {
         dao.deleteMovement(movement)
         recount(movement, null)

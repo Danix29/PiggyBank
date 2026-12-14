@@ -42,6 +42,7 @@ fun PlanningScreen(state: UiState, act: Act) {
     var editing by remember { mutableStateOf<RecurringEntity?>(null) }
     val spent = remember(state) { state.summary(YearMonth.now()).byCategory }
     val today = LocalDate.now()
+    val remove = LocalUndoable.current
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
         Section("Pagos recurrentes") {
@@ -85,7 +86,7 @@ fun PlanningScreen(state: UiState, act: Act) {
                                     )
                                 }
                             }) { Text("Añadir") }
-                            TextButton(onClick = { act { dismissSuggestion(DismissedSuggestionEntity(s.accountId, merchantKey(s.name))) } }) { Text("No lo es") }
+                            TextButton(onClick = { remove("Sugerencia descartada") { dismissSuggestionUndoable(DismissedSuggestionEntity(s.accountId, merchantKey(s.name))) } }) { Text("No lo es") }
                         }
                     }
                 }

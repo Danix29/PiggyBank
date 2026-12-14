@@ -40,6 +40,9 @@ interface PiggyDao {
     @Query("SELECT * FROM notice WHERE status IN ('UNRECOGNIZED', 'IGNORED') ORDER BY originAt DESC LIMIT 200")
     fun observeUnread(): Flow<List<NoticeEntity>>
     @Query("UPDATE notice SET status = 'IGNORED' WHERE id = :id") suspend fun dismissNotice(id: Long)
+    @Query("SELECT id FROM notice WHERE movementId = :movementId") suspend fun noticeIdsOf(movementId: Long): List<Long>
+    @Query("UPDATE notice SET movementId = :movementId WHERE id IN (:ids)") suspend fun relinkNotices(ids: List<Long>, movementId: Long)
+    @Query("UPDATE notice SET status = :status WHERE id = :id") suspend fun setNoticeStatus(id: Long, status: NoticeStatus)
     @Query("UPDATE notice SET movementId = :to WHERE movementId = :from") suspend fun moveNotices(from: Long, to: Long?)
     @Query("DELETE FROM notice WHERE status IN ('DONE', 'IGNORED') AND originAt < :before") suspend fun purgeNotices(before: Long): Int
     @Query("UPDATE notice SET movementId = NULL") suspend fun unlinkNotices()
@@ -150,6 +153,8 @@ interface PiggyDao {
     @Query("DELETE FROM recurring WHERE id = :id") suspend fun deleteRecurring(id: Long)
     @Query("SELECT * FROM dismissed_suggestion") fun observeDismissed(): Flow<List<DismissedSuggestionEntity>>
     @Upsert suspend fun dismissSuggestion(suggestion: DismissedSuggestionEntity)
+    @Query("DELETE FROM dismissed_suggestion WHERE accountId = :accountId AND merchantKey = :merchantKey")
+    suspend fun undismissSuggestion(accountId: String, merchantKey: String)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun addSentAlert(alert: SentAlertEntity): Long
 

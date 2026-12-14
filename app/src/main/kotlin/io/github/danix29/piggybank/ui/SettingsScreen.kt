@@ -437,6 +437,7 @@ private fun AccountEditor(account: AccountEntity?, state: UiState, act: Act, onC
 
 @Composable
 private fun UnreadSheet(state: UiState, act: Act, onClose: () -> Unit) = Sheet(onClose) {
+    val remove = LocalUndoable.current
     Text("Avisos no usados", style = MaterialTheme.typography.titleLarge)
     if (state.unread.isEmpty()) Muted("No hay ninguno.")
     state.unread.sortedBy { it.status != NoticeStatus.UNRECOGNIZED }.take(50).forEach { notice ->
@@ -444,7 +445,7 @@ private fun UnreadSheet(state: UiState, act: Act, onClose: () -> Unit) = Sheet(o
             Muted(notice.source.label)
             if (notice.title.isNotBlank()) Text(notice.title, fontWeight = FontWeight.Medium)
             Text(notice.text)
-            if (notice.status == NoticeStatus.UNRECOGNIZED) TextButton(onClick = { act { dismissNotice(notice.id) } }) { Text("Ignorar") }
+            if (notice.status == NoticeStatus.UNRECOGNIZED) TextButton(onClick = { remove("Aviso ignorado") { dismissNoticeUndoable(notice.id) } }) { Text("Ignorar") }
         }
     }
 }
