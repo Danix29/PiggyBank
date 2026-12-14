@@ -31,14 +31,16 @@ class EditState:
     investments: str = ""
 
     @classmethod
-    def load(cls, path: Path = STATE) -> EditState:
+    def load(cls, path: Path | None = None) -> EditState:
+        path = path or STATE
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return cls()
         return cls({k: list(v) for k, v in data.get("seen", {}).items() if isinstance(v, list) and len(v) == 3}, str(data.get("investments", "")))
 
-    def save(self, path: Path = STATE) -> None:
+    def save(self, path: Path | None = None) -> None:
+        path = path or STATE
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps({"seen": self.seen, "investments": self.investments}, ensure_ascii=False), encoding="utf-8")
