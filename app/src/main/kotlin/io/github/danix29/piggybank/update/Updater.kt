@@ -104,8 +104,13 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
         }
         mutable.value = UpdateState.Downloading(release.versionName)
         val part = File(context.cacheDir, "$APK.part")
-        request(release.apkUrl) { input -> part.outputStream().use { input.copyLimited(it, MAX_APK) } } ?: throw IOException("missing package")
-        if (!part.renameTo(apk)) throw IOException("cannot store the package")
+        try {
+            request(release.apkUrl) { input -> part.outputStream().use { input.copyLimited(it, MAX_APK) } } ?: throw IOException("missing package")
+            if (!part.renameTo(apk)) throw IOException("cannot store the package")
+        } finally {
+            // Only there when something failed: a finished one has already been renamed.
+            part.delete()
+        }
         if (!isTrusted(release)) {
             apk.delete()
             fail("La descarga no ha superado la comprobación de seguridad.")
