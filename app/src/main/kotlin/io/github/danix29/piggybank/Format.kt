@@ -53,6 +53,13 @@ fun formatSigned(minor: Long): String = (if (minor > 0) "+" else "") + formatMon
 fun formatUnits(units: Double): String =
     NumberFormat.getNumberInstance(SPANISH).apply { maximumFractionDigits = 8; isGroupingUsed = false }.format(units)
 
+/** What a payment in another currency is about worth in euro cents, until the bank says the exact figure. */
+fun estimateEuroMinor(minor: Long, currency: String, rate: Double): Long? {
+    val digits = runCatching { Currency.getInstance(currency).defaultFractionDigits }.getOrNull()?.coerceAtLeast(0) ?: return null
+    if (!rate.isFinite() || rate <= 0) return null
+    return Math.round(minor / Math.pow(10.0, digits.toDouble()) * rate * 100)
+}
+
 fun LocalDate.short(): String = format(shortDay)
 
 /** Accepts "12", "12,5" and "1.234,56". Returns null for anything that is not a positive amount. */

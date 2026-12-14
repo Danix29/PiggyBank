@@ -15,6 +15,8 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import io.github.danix29.piggybank.core.Category
+import io.github.danix29.piggybank.core.Source
+import io.github.danix29.piggybank.data.RawNotice
 import io.github.danix29.piggybank.ui.PiggyTheme
 import io.github.danix29.piggybank.ui.Root
 import io.github.danix29.piggybank.ui.UiState
@@ -59,6 +61,23 @@ class Phase2ScreenTest {
         compose.onNodeWithText("Guardar").performScrollTo().performClick()
         compose.waitUntil(5_000) { runBlocking { dao.allSplits().size } == 2 }
         assertEquals(listOf(-600L, -400L), runBlocking { dao.allSplits().map { it.amountMinor }.sorted() })
+    }
+
+    @Test fun `an unreadable notice is taught on screen and then read`() {
+        runBlocking { app.ledger.ingest(RawNotice(Source.REVOLUT, "k", "", "Aviso: 23,40 en PANADERIA SOL a las 10:32", System.currentTimeMillis() - 5_000)) }
+        compose.onNodeWithText("Ajustes").performClick()
+        compose.onNodeWithText("1 sin reconocer").performScrollTo().performClick()
+        compose.onNodeWithText("Enseñar a leerlo").performClick()
+        compose.onNodeWithText("Toca el importe.").assertExists()
+        compose.onNodeWithText("23,40").performClick()
+        compose.onNodeWithText("PANADERIA").performClick()
+        compose.onNodeWithText("SOL").performClick()
+        compose.onNodeWithText("¿Es un gasto o un ingreso?").assertExists()
+        compose.onNodeWithText("Aprender").performScrollTo().performClick()
+        compose.waitUntil(5_000) { runBlocking { dao.movements().size } == 2 }
+        val taught = runBlocking { dao.movements().single { it.concept == "PANADERIA SOL" } }
+        assertEquals(listOf(-2_340L, "revolut"), listOf(taught.amountMinor, taught.accountId))
+        assertEquals(1, runBlocking { dao.templates().size })
     }
 
     @Test fun `a long press selects and a tag goes to everything selected`() {

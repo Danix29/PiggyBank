@@ -18,11 +18,11 @@ object NoticeParser {
     private val refund = Regex("""devolucion|devuelto|reembolso|anulacion""")
     private val purchase = Regex("""\bcompra\b|has pagado|\bpago (?:de|en|con)\b|\bpagaste\b""")
     private val income = Regex(
-        """(?:te|le) ha enviado|recibid|has recibido|\bingreso\b|\babono\b|\bnomina\b|te han (?:enviado|ingresado)""",
+        """(?:te|le) ha enviado|recibid|has recibido|\bingreso\b|\babono\b|\bnomina\b|te han (?:enviado|ingresado)|traspaso recibid|traspaso de entrada""",
     )
     private val expense = Regex(
         """\bcompra\b|\bpago\b|\bpagad|\bcargo\b|\bcargad|\brecibo\b|enviado|\benviada\b|\bretirada\b|""" +
-            """\badeudo\b|domiciliacion|transferencia (?:emitida|realizada)""",
+            """\badeudo\b|domiciliacion|transferencia (?:emitida|realizada)|\btraspaso a\b|traspaso (?:emitid|enviad|realizad)""",
     )
 
     private val balanceBefore = Regex("""(?:saldo|disponible|limite)[^\d]{0,20}$""")
@@ -119,6 +119,8 @@ object NoticeParser {
         if (notice.source.isWallet && title != null) return title
         val after = text.substring(amount.last + 1)
         val found = place.find(text) ?: debit.find(text) ?: party.find(after)
-        return found?.groupValues?.get(1)?.trim()?.trimEnd('.') ?: title.orEmpty()
+        val named = found?.groupValues?.get(1)?.trim()?.trimEnd('.') ?: title.orEmpty()
+        // "Traspaso a tu Save de 50 €" names no shop, but the word is what tells two legs of a move apart from a purchase.
+        return if (named.isEmpty() && "traspaso" in folded) "Traspaso" else named
     }
 }

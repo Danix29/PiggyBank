@@ -60,6 +60,22 @@ object Templates {
         )
     }
 
+    /** A notice with every amount marked and every other number hidden, so it can be sent to somebody without data in it. */
+    fun anonymize(text: String): String {
+        var from = 0
+        val amounts = AmountParser.locate(text).map { it.first }
+        return buildString {
+            amounts.forEach { range ->
+                if (range.first >= from) {
+                    append(text.substring(from, range.first).replace(digits, "#"))
+                    append("{importe}")
+                    from = range.last + 1
+                }
+            }
+            append(text.substring(from).replace(digits, "#"))
+        }
+    }
+
     /** The text with the amount and the shop replaced by markers and every other number by a hash, safe to share. */
     fun anonymize(text: String, amount: IntRange, shop: IntRange?): String {
         val marks = listOfNotNull(amount to "{importe}", shop?.let { it to "{comercio}" }).sortedBy { it.first.first }
