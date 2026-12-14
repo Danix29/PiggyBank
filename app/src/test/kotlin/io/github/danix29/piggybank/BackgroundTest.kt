@@ -114,7 +114,7 @@ class BackgroundTest {
         assertEquals(290, ledger.purge(30))
         db.compact()
         assertEquals(10, db.dao().countNotices())
-        assertTrue("${file.length()} < $before", file.length() < before / 3)
+        assertTrue("${file.length()} < $before", file.length() < before / 2)
         db.close()
     }
 

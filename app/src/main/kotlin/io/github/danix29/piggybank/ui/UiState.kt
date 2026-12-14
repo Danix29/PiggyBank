@@ -1,5 +1,6 @@
 package io.github.danix29.piggybank.ui
 
+import io.github.danix29.piggybank.core.BudgetSettings
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.HistoryCharge
 import io.github.danix29.piggybank.core.Kind
@@ -18,12 +19,17 @@ import io.github.danix29.piggybank.core.suggest
 import io.github.danix29.piggybank.core.summarize
 import io.github.danix29.piggybank.core.upcomingInMonth
 import io.github.danix29.piggybank.data.AccountEntity
+import io.github.danix29.piggybank.data.AdvancedRuleEntity
 import io.github.danix29.piggybank.data.AssetEntity
+import io.github.danix29.piggybank.data.BudgetEntity
+import io.github.danix29.piggybank.data.CustomCategoryEntity
 import io.github.danix29.piggybank.data.DismissedSuggestionEntity
 import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.data.NoticeEntity
 import io.github.danix29.piggybank.data.PiggyDao
 import io.github.danix29.piggybank.data.RecurringEntity
+import io.github.danix29.piggybank.data.SettingEntity
+import io.github.danix29.piggybank.data.ShopNameEntity
 import io.github.danix29.piggybank.data.SplitEntity
 import io.github.danix29.piggybank.data.balances
 import kotlinx.coroutines.Dispatchers
@@ -53,7 +59,21 @@ data class UiState(
     val assets: List<AssetEntity> = emptyList(),
     val splits: Map<Long, List<SplitEntity>> = emptyMap(),
     val tags: Map<Long, Set<String>> = emptyMap(),
+    val customCategories: List<CustomCategoryEntity> = emptyList(),
+    val advancedRules: List<AdvancedRuleEntity> = emptyList(),
+    val shopNames: Map<String, String> = emptyMap(),
+    val appSettings: Map<String, String> = emptyMap(),
 ) {
+    val budgetSettings: BudgetSettings = BudgetSettings.of(appSettings)
+    private val customById = customCategories.associateBy { it.id }
+
+    /** What a movement is called: its own category, or the built-in one. */
+    fun categoryName(m: MovementEntity): String = m.subcategory?.let { customById[it]?.name } ?: m.category.label
+    fun categoryIcon(m: MovementEntity): String = m.subcategory?.let { customById[it]?.icon } ?: m.category.icon
+
+    /** The name the user gave to the shop, or what the bank says. */
+    fun displayName(concept: String): String = shopNames[merchantKey(concept)] ?: concept
+
     /** The tags in use, the most used first. */
     val allTags: List<String> = tags.values.flatten().groupingBy { it }.eachCount().entries.sortedWith(compareBy({ -it.value }, { it.key })).map { it.key }
 
@@ -123,7 +143,10 @@ private class Ledgered(
     val movements: List<MovementEntity>, val sources: Map<Long, Set<Source>>, val accounts: List<AccountEntity>,
     val splits: Map<Long, List<SplitEntity>>, val tags: Map<Long, Set<String>>,
 )
-private class Planned(val budgets: Map<Category, Long>, val recurring: List<RecurringEntity>, val dismissed: List<DismissedSuggestionEntity>)
+private class Planned(
+    val budgets: Map<Category, Long>, val recurring: List<RecurringEntity>, val dismissed: List<DismissedSuggestionEntity>,
+    val customs: List<CustomCategoryEntity>, val advanced: List<AdvancedRuleEntity>, val shopNames: Map<String, String>, val settings: Map<String, String>,
+)
 
 /** Repeats the last result while it receives the very same objects. */
 private class Memo<T> {
@@ -155,8 +178,19 @@ fun observeUi(
         )
     }
     val plan = combine(
-        dao.observeBudgets().distinctUntilChanged(), dao.observeRecurring().distinctUntilChanged(), dao.observeDismissed().distinctUntilChanged(),
-    ) { budgets, recurring, dismissed -> Planned(budgets.associate { it.category to it.limitMinor }, recurring, dismissed) }
+        listOf(
+            dao.observeBudgets().distinctUntilChanged(), dao.observeRecurring().distinctUntilChanged(), dao.observeDismissed().distinctUntilChanged(),
+            dao.observeCustomCategories().distinctUntilChanged(), dao.observeAdvancedRules().distinctUntilChanged(),
+            dao.observeShopNames().distinctUntilChanged(), dao.observeSettings().distinctUntilChanged(),
+        ),
+    ) { all ->
+        @Suppress("UNCHECKED_CAST")
+        Planned(
+            (all[0] as List<BudgetEntity>).associate { it.category to it.limitMinor }, all[1] as List<RecurringEntity>, all[2] as List<DismissedSuggestionEntity>,
+            all[3] as List<CustomCategoryEntity>, all[4] as List<AdvancedRuleEntity>, (all[5] as List<ShopNameEntity>).associate { it.merchantKey to it.display },
+            (all[6] as List<SettingEntity>).associate { it.key to it.value },
+        )
+    }
 
     val balanceMemo = Memo<Map<String, Long>>()
     val suggestionMemo = Memo<List<Suggestion>>()
@@ -169,6 +203,7 @@ fun observeUi(
             UiState(
                 movements = l.movements, sources = l.sources, accounts = l.accounts, balances = balances,
                 budgets = p.budgets, recurring = p.recurring, unread = unread, zone = zone, listening = sources, assets = assets, splits = l.splits, tags = l.tags,
+                customCategories = p.customs, advancedRules = p.advanced, shopNames = p.shopNames, appSettings = p.settings,
                 shortfalls = shortfalls(balances, p.recurring.map { it.toCore() }, today, daysAhead),
                 suggestions = suggestionMemo.of(l.movements, p.recurring, p.dismissed) { suggestions(l.movements, p, today, zone) },
             )

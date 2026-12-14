@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import io.github.danix29.piggybank.core.AdvancedRule
 import io.github.danix29.piggybank.core.AssetType
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Frequency
@@ -78,6 +79,8 @@ data class MovementEntity(
     val refundOf: Long? = null,
     /** Name of the encrypted photo of the receipt. */
     val receipt: String? = null,
+    /** The own category of the user inside [category], when there is one. */
+    val subcategory: Long? = null,
 ) {
     val pending: Boolean get() = reviewOf != null || needsCheck || currency != EUR || provisional
     val internal: Boolean get() = transferId != null || category.internal || excluded
@@ -148,6 +151,10 @@ data class AccountEntity(
     val label: String,
     val openingMinor: Long? = null,
     val openingAt: Long = 0,
+    /** What a payment of this account is when nothing else says what it is. */
+    val defaultCategory: Category? = null,
+    /** An alert when the balance goes under it. */
+    val minBalanceMinor: Long? = null,
 )
 
 /**
@@ -206,7 +213,45 @@ data class AssetRuleEntity(val accountId: String, val merchantKey: String, val a
 
 @Serializable
 @Entity(tableName = "rule")
-data class RuleEntity(@PrimaryKey val merchantKey: String, val category: Category)
+data class RuleEntity(@PrimaryKey val merchantKey: String, val category: Category, val customId: Long? = null)
+
+/**
+ * A category of the user. It counts in its [parent], which is what budgets, charts and the workbook know: a subcategory like
+ * Gasolina inside Transporte, or a new one like Mascotas that counts as Otros.
+ */
+@Serializable
+@Entity(tableName = "custom_category")
+data class CustomCategoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val icon: String,
+    val parent: Category,
+    /** ARGB, or null for the color of its parent. */
+    val color: Long? = null,
+)
+
+@Serializable
+@Entity(tableName = "advanced_rule")
+data class AdvancedRuleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val merchantKey: String? = null,
+    val accountId: String? = null,
+    val minMinor: Long? = null,
+    val maxMinor: Long? = null,
+    val category: Category,
+    val customId: Long? = null,
+) {
+    fun toCore() = AdvancedRule(id, merchantKey, accountId, minMinor, maxMinor, category, customId)
+}
+
+/** How a shop is shown. The notices keep their own text. */
+@Serializable
+@Entity(tableName = "shop_name")
+data class ShopNameEntity(@PrimaryKey val merchantKey: String, val display: String)
+
+@Serializable
+@Entity(tableName = "app_setting")
+data class SettingEntity(@PrimaryKey val key: String, val value: String)
 
 @Serializable
 @Entity(tableName = "alias", primaryKeys = ["first", "second"])
@@ -227,8 +272,15 @@ data class RecurringEntity(
     val frequency: Frequency,
     val anchorDay: Int,
     val nextDueDay: Long,
+    @ColumnInfo(defaultValue = "0") val income: Boolean = false,
+    val endDay: Long? = null,
+    @ColumnInfo(defaultValue = "0") val paused: Boolean = false,
+    /** What the last matching charge was, to notice a price that rose. */
+    val lastChargeMinor: Long? = null,
 ) {
-    fun toCore() = Recurring(id, name, amountMinor, accountId, frequency, anchorDay, LocalDate.ofEpochDay(nextDueDay))
+    fun toCore() = Recurring(
+        id, name, amountMinor, accountId, frequency, anchorDay, LocalDate.ofEpochDay(nextDueDay), income, endDay?.let(LocalDate::ofEpochDay), paused,
+    )
 }
 
 @Serializable
