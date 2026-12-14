@@ -8,6 +8,8 @@ import androidx.work.ExistingWorkPolicy
 import io.github.danix29.piggybank.alerts.Alerts
 import io.github.danix29.piggybank.data.Ledger
 import io.github.danix29.piggybank.data.PiggyDatabase
+import io.github.danix29.piggybank.invest.PortfolioRefresher
+import io.github.danix29.piggybank.invest.QuoteClient
 import io.github.danix29.piggybank.sync.BridgeStore
 import io.github.danix29.piggybank.sync.ImportFile
 import io.github.danix29.piggybank.sync.SyncWorker
@@ -32,6 +34,8 @@ open class PiggyApp : Application(), Configuration.Provider {
     val bridge by lazy { BridgeStore(this) }
     val hints by lazy { WorkHints(this) }
     val ledger by lazy { Ledger(database, hints = hints, onChange = { alerts.check(); syncPending() }) }
+    val quotes by lazy { QuoteClient() }
+    val portfolio by lazy { PortfolioRefresher(database.dao(), ledger, quotes) }
     val importFile get() = File(getExternalFilesDir(null), ImportFile.NAME)
     val updater by lazy { Updater(this, scope) }
 
@@ -39,6 +43,13 @@ open class PiggyApp : Application(), Configuration.Provider {
         super.onCreate()
         Alerts.createChannels(this)
         startBackgroundWork()
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Exchange rates are asked again in a moment; nothing else is kept only in memory.
+        quotes.clear()
     }
 
     /** On demand: starting only to listen to notices does not need it. */
