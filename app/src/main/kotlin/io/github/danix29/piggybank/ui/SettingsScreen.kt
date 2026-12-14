@@ -67,7 +67,9 @@ import io.github.danix29.piggybank.parseTypedAmount
 import io.github.danix29.piggybank.piggy
 import io.github.danix29.piggybank.sync.ImportFile
 import io.github.danix29.piggybank.sync.Importer
+import io.github.danix29.piggybank.sync.PairingCode
 import io.github.danix29.piggybank.sync.SyncWorker
+import io.github.danix29.piggybank.sync.explainBridgeError
 import io.github.danix29.piggybank.update.UpdateState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -295,14 +297,43 @@ private fun SyncSection() {
     val context = LocalContext.current
     val app = context.piggy
     val waiting by remember(app) { app.database.dao().observeOutboxSize() }.collectAsStateWithLifecycle(0)
+    val confirm = LocalConfirm.current
+    var paired by remember { mutableStateOf(app.bridge.isPaired) }
+    var scanMessage by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf(app.bridge.lastError) }
+    /** The code is read in front of the screen, in the foreground. A different sheet would receive every future movement, so it is confirmed. */
+    fun scan() {
+        val scanner = com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(
+            context, com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder().setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build(),
+        )
+        scanner.startScan().addOnSuccessListener { code ->
+            val address = PairingCode.parse(code.rawValue.orEmpty())
+            if (address == null) { scanMessage = "Ese QR no es el de PiggyBank."; return@addOnSuccessListener }
+            fun save() {
+                app.bridge.save(address)
+                app.bridge.lastError = null
+                paired = true
+                error = null
+                scanMessage = "Conectado con tu hoja."
+                SyncWorker.request(context, now = true)
+            }
+            if (app.bridge.isPaired && app.bridge.load() != address) confirm("Cambiar la hoja de Google") { save() } else save()
+        }.addOnFailureListener { scanMessage = "No se ha podido abrir el lector de QR en este móvil." }
+    }
     Section("Sincronización") {
-        if (!app.bridge.isPaired) {
-            Muted("Sin conectar. Se configura desde el PC con el móvil por USB.")
+        scanMessage?.let { Muted(it, Modifier.padding(bottom = 6.dp)) }
+        if (!paired) {
+            Muted("Sin conectar. En el PC: «python -m piggybank_desktop qr», y escanéalo aquí. También vale la conexión por USB.")
+            SecondaryButton("Escanear QR del PC") { scan() }
             return@Section
         }
+        error?.let { Text(explainBridgeError(it), color = LocalMoneyColors.current.warning, modifier = Modifier.padding(bottom = 8.dp)) }
         val last = DateUtils.getRelativeTimeSpanString(app.bridge.lastSuccess).toString().lowercase()
         Muted(if (waiting == 0) "Todo enviado a tu hoja de Google." else "$waiting pendientes. Último envío: $last.", Modifier.padding(bottom = 10.dp))
-        SecondaryButton("Sincronizar ahora", enabled = waiting > 0) { SyncWorker.request(context, now = true) }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SecondaryButton("Sincronizar ahora", enabled = waiting > 0) { SyncWorker.request(context, now = true) }
+            SecondaryButton("Cambiar clave (QR)") { scan() }
+        }
         val settings = app.settings
         val wifi by remember { settings.preferences }.collectAsStateWithLifecycle()
         Toggle("Solo con Wi-Fi", "El envío automático espera a una red sin datos móviles. El botón funciona siempre.", wifi.wifiOnly) { on -> settings.change { it.copy(wifiOnly = on) } }

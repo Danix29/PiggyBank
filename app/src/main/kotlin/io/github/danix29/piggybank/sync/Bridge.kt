@@ -28,6 +28,20 @@ class BridgeStore(context: Context) {
     private val json = Json
 
     val lastSuccess: Long get() = store.getLong("lastSuccess", 0)
+
+    /** Cause of the last permanent failure, or null when the last try went well. */
+    var lastError: String?
+        get() = store.getString("lastError", null)
+        set(value) = store.edit { if (value == null) remove("lastError") else putString("lastError", value) }
+
+    /** Time of the last edit of the workbook already taken. */
+    var editsSince: Long
+        get() = store.getLong("editsSince", 0)
+        set(value) = store.edit { putLong("editsSince", value) }
+
+    var investmentsHash: Int
+        get() = store.getInt("investmentsHash", 0)
+        set(value) = store.edit { putInt("investmentsHash", value) }
     val isPaired: Boolean get() = store.contains("data")
 
     fun save(address: BridgeAddress) {
@@ -107,7 +121,7 @@ private data class Reply(val ok: Boolean, val error: String? = null)
 class PermanentBridgeException(message: String) : IOException(message)
 
 private val replyJson = Json { ignoreUnknownKeys = true }
-private val permanentErrors = setOf("denied", "bad request", "bad change", "bad changes", "unknown action", "post only")
+private val permanentErrors = setOf("denied", "bad request", "bad change", "bad changes", "unknown action", "post only", "bad edits", "bad rows", "bad date")
 
 fun checkStatus(code: Int) {
     if (code == HttpURLConnection.HTTP_OK) return
@@ -118,8 +132,51 @@ fun checkStatus(code: Int) {
 fun checkReply(text: String) {
     val reply = runCatching { replyJson.decodeFromString<Reply>(text) }.getOrNull() ?: throw IOException("unexpected reply")
     if (reply.ok) return
-    throw if (reply.error in permanentErrors) PermanentBridgeException("refused") else IOException("refused")
+    throw if (reply.error in permanentErrors) PermanentBridgeException(reply.error.orEmpty()) else IOException("refused")
 }
+
+/** What went wrong, in words a person can act on. The message only holds the cause the sheet or Google gave, never data. */
+fun explainBridgeError(message: String?): String = when {
+    message == null || message.isBlank() -> "Sin errores."
+    message == "denied" -> "La clave no coincide con la de tu hoja. Conéctala de nuevo: en el PC, «qr» y escanéalo aquí."
+    message in setOf("bad request", "bad change", "bad changes", "unknown action", "bad edits", "bad rows", "bad date") ->
+        "Tu hoja tiene una versión antigua del script. Pega el Code.gs nuevo y publica una versión nueva."
+    message == "post only" -> "La dirección no es la del script, o no está publicado para recibir datos."
+    message == "redirect" -> "La dirección contesta desde un sitio que no es de Google. No se envía nada."
+    message.startsWith("status 404") || message.startsWith("status 410") -> "La hoja o el script ya no existe en esa dirección."
+    message.startsWith("status 401") || message.startsWith("status 403") -> "Google no deja entrar: el script debe publicarse con acceso para «Cualquier persona»."
+    message.startsWith("status") -> "Google ha contestado con un error ($message). Se reintentará con el próximo cambio."
+    else -> "La hoja ha rechazado el envío. Se reintentará con el próximo cambio."
+}
+
+/** What the PC shows in its QR: the address of the script and the secret, only for this phone. */
+object PairingCode {
+    private val hex = Regex("[0-9a-f]{64}")
+
+    fun parse(text: String): BridgeAddress? {
+        if (!text.startsWith("piggybank://pair?") || text.length > 600) return null
+        val params = text.substringAfter('?').split('&').mapNotNull { it.split('=', limit = 2).takeIf { p -> p.size == 2 } }
+            .associate { (k, v) -> k to java.net.URLDecoder.decode(v, "UTF-8") }
+        val url = params["u"] ?: return null
+        val secret = params["k"] ?: return null
+        return if (isBridgeUrl(url) && hex.matches(secret)) BridgeAddress(url, secret) else null
+    }
+}
+
+@Serializable
+data class ExcelEdit(val uid: String, val category: String = "", val note: String = "", val editedAt: Long)
+
+@Serializable
+private data class EditsReply(val ok: Boolean = true, val more: Boolean = false, val edits: List<ExcelEdit> = emptyList())
+
+@Serializable
+data class InvestmentRow(val name: String, val type: String, val account: String, val symbol: String, val investedMinor: Long, val valueMinor: Long, val units: Double)
+
+@Serializable
+private data class PullEdits(val secret: String, val action: String, val since: Long)
+
+@Serializable
+private data class PushInvestments(val secret: String, val action: String, val rows: List<InvestmentRow>, val at: Long)
 
 /**
  * [compress] is off when an older script refused it once: it then goes without, and [onRefused] lets the caller remember it.
@@ -138,7 +195,25 @@ class BridgeClient(private val address: BridgeAddress, private val compress: Boo
         }
     }
 
-    private fun send(body: ByteArray) {
+    /** What the workbook changed after [since], oldest first. An old script does not know the action and refuses it for good. */
+    fun pullEdits(since: Long): List<ExcelEdit> {
+        val all = mutableListOf<ExcelEdit>()
+        var from = since
+        repeat(MAX_PAGES) {
+            val text = send(bridgeJson.encodeToString(PullEdits(address.secret, "pullEdits", from)).encodeToByteArray())
+            val reply = replyJson.decodeFromString<EditsReply>(text)
+            all += reply.edits
+            from = reply.edits.maxOfOrNull { it.editedAt } ?: return all
+            if (!reply.more) return all
+        }
+        return all
+    }
+
+    fun pushInvestments(rows: List<InvestmentRow>, at: Long) {
+        send(bridgeJson.encodeToString(PushInvestments(address.secret, "investments", rows.take(MAX_INVESTMENTS), at)).encodeToByteArray())
+    }
+
+    private fun send(body: ByteArray): String {
         require(isBridgeUrl(address.url))
         val connection = URL(address.url).openConnection() as HttpURLConnection
         try {
@@ -152,13 +227,15 @@ class BridgeClient(private val address: BridgeAddress, private val compress: Boo
             val code = connection.responseCode
             if (!isTrustedBridgeHost(connection.url.host)) throw PermanentBridgeException("redirect")
             checkStatus(code)
-            checkReply(connection.inputStream.use { it.readLimited(MAX_REPLY).decodeToString() })
+            return connection.inputStream.use { it.readLimited(MAX_REPLY).decodeToString() }.also(::checkReply)
         } finally {
             connection.disconnect()
         }
     }
 
     private companion object {
-        const val MAX_REPLY = 64L * 1024
+        const val MAX_REPLY = 512L * 1024
+        const val MAX_PAGES = 10
+        const val MAX_INVESTMENTS = 200
     }
 }

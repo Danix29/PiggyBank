@@ -287,6 +287,7 @@ fun MovementSheet(movement: MovementEntity, state: UiState, act: Act, onClose: (
         if (sources.size > 1) PartsHistory(movement.id, state.zone)
         var note by rememberSaveable { mutableStateOf(movement.note) }
         NoteField(note) { note = it }
+        if (movement.excelNote.isNotEmpty()) Muted("Nota del Excel: ${movement.excelNote}")
         if (note.trim() != movement.note) SecondaryButton("Guardar nota") { act { setNote(movement.id, note) } }
         Column {
             TextButton(onClick = { editing = true }) { Text("Editar") }
