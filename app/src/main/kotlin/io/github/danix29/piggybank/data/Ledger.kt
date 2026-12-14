@@ -777,6 +777,30 @@ class Ledger(
         return updated
     }
 
+    /**
+     * Takes what was changed in the workbook, unless the phone changed that movement later (its change is still waiting to leave).
+     * The note of the workbook goes to its own field and the note of the app is never touched.
+     */
+    suspend fun applyExcelEdits(edits: List<io.github.danix29.piggybank.sync.ExcelEdit>): Int = db.withTransaction {
+        var applied = 0
+        edits.forEach { edit ->
+            val movement = dao.movementsByUid(listOf(edit.uid)).firstOrNull() ?: return@forEach
+            if ((dao.outboxOf(edit.uid)?.changedAt ?: 0) >= edit.editedAt) return@forEach
+            val category = Category.entries.find { it.label == edit.category && it != movement.category }
+                ?.takeIf { dao.splitsOf(movement.id).isEmpty() && !movement.pending }
+            val note = edit.note.trim().take(MAX_NOTE)
+            var changed = false
+            if (note != movement.excelNote) { dao.updateMovements(listOf(movement.copy(excelNote = note))); changed = true }
+            if (category != null) {
+                dao.movement(movement.id)?.let { put(it.copy(category = category, subcategory = null, categoryByUser = true)) }
+                settle(movement.id)
+                changed = true
+            }
+            if (changed) applied++
+        }
+        applied
+    }.also { if (it > 0) onChange() }
+
     /** Removes what a statement added. With [before] the balance goes back to what it was. */
     suspend fun undoImport(batch: String, before: AccountEntity? = null): Int = db.withTransaction {
         val all = dao.movementsOfBatch(batch)

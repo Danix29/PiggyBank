@@ -66,6 +66,8 @@ dependencies {
     ksp(libs.room.compiler)
     implementation(libs.work.runtime)
     implementation(libs.coroutines.android)
+    // Reads the QR of the PC on the phone itself; the camera is not used by the app and no permission is asked.
+    implementation(libs.code.scanner)
     implementation(libs.serialization.json)
     implementation(libs.pdfbox.android) {
         // Only for encrypted files, which are refused: it would be most of the size of the app.

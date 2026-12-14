@@ -40,12 +40,41 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             sendPending(app.database, ZoneId.systemDefault()) { client.push(it) }
             app.hints.hasPendingOutbox = app.database.dao().hasOutbox()
             app.bridge.markSuccess()
+            app.bridge.lastError = null
+            exchangeExtras(app, client)
             Result.success()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "sync failed: ${e.javaClass.simpleName}, attempt $runAttemptCount")
+            if (e is PermanentBridgeException) app.bridge.lastError = e.message
             if (outcomeOf(e, runAttemptCount) == SyncOutcome.RETRY) Result.retry() else Result.failure()
+        }
+    }
+
+    /**
+     * What the workbook changed comes in, and the summary of the investments goes out. A script that does not know these
+     * actions yet is not a failure of the sync: the movements already went through.
+     */
+    private suspend fun exchangeExtras(app: io.github.danix29.piggybank.PiggyApp, client: BridgeClient) {
+        try {
+            val edits = client.pullEdits(app.bridge.editsSince)
+            if (edits.isNotEmpty()) {
+                app.ledger.applyExcelEdits(edits)
+                app.bridge.editsSince = edits.maxOf { it.editedAt }
+            }
+            val dao = app.database.dao()
+            val rows = investmentRows(dao.assets(), dao.accounts())
+            if (rows.isNotEmpty() && rows.hashCode() != app.bridge.investmentsHash) {
+                client.pushInvestments(rows, System.currentTimeMillis())
+                app.bridge.investmentsHash = rows.hashCode()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: PermanentBridgeException) {
+            Log.w(TAG, "script without the new actions: ${e.message}")
+        } catch (e: IOException) {
+            Log.w(TAG, "extras postponed: ${e.javaClass.simpleName}")
         }
     }
 
