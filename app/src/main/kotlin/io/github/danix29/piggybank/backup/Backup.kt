@@ -1,6 +1,7 @@
 package io.github.danix29.piggybank.backup
 
 import io.github.danix29.piggybank.core.isPrice
+import io.github.danix29.piggybank.data.MAX_NOTE
 import io.github.danix29.piggybank.data.Snapshot
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -73,9 +74,10 @@ object Backup {
         val movements = s.movements.map { it.id }.toSet()
         val assets = s.assets.map { it.id }.toSet()
         return unique(s.accounts.map { it.id }) && unique(s.movements.map { it.id }) && unique(s.movements.map { it.uid }) && unique(s.assets.map { it.id }) &&
-            s.parts.all { it.movementId in movements } && s.movements.all { (it.assetId == null || it.assetId in assets) && it.uid.isNotBlank() } &&
+            s.parts.all { it.movementId in movements } && s.movements.all { (it.assetId == null || it.assetId in assets) && it.uid.isNotBlank() && it.note.length <= MAX_NOTE } &&
             s.assetRules.all { it.assetId in assets } &&
-            s.assets.all { it.units.isFinite() && it.units >= 0 && (it.lastPrice == null || isPrice(it.lastPrice)) && it.dayChangePct?.isFinite() != false }
+            s.recurring.all { it.amountMinor > 0 } &&
+            s.assets.all { it.name.isNotBlank() && it.units.isFinite() && it.units >= 0 && (it.lastPrice == null || isPrice(it.lastPrice)) && it.dayChangePct?.isFinite() != false }
     }
 
     private const val MODE = "AES/GCM/NoPadding"

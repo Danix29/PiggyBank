@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** [failed] is how many prices could not be read; the last known ones stay. */
 data class RefreshResult(val updated: Int, val failed: Int)
@@ -35,17 +36,17 @@ class PortfolioRefresher(private val dao: PiggyDao, private val ledger: Ledger, 
         mutable.value = true
         try {
             val quotes = ConcurrentHashMap<String, Quote>()
-            var limited = false
+            val limited = AtomicBoolean(false)
             coroutineScope {
                 symbols.map { symbol ->
                     async {
-                        if (limited) return@async
+                        if (limited.get()) return@async
                         try {
                             quotes[symbol] = client.quote(symbol)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            if (e is TooManyRequests) limited = true
+                            if (e is TooManyRequests) limited.set(true)
                             Log.w(TAG, "quote failed: ${e.javaClass.simpleName}")
                         }
                     }

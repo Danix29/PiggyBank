@@ -17,7 +17,12 @@ import io.github.danix29.piggybank.data.RawNotice
 import io.github.danix29.piggybank.data.RecurringEntity
 import io.github.danix29.piggybank.data.Snapshot
 import io.github.danix29.piggybank.data.currentBalances
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -114,9 +119,20 @@ class BackupTest {
         val full = ledger.snapshot()
         listOf(
             full.copy(movements = full.movements.drop(1)), full.copy(assets = emptyList()), full.copy(movements = full.movements + full.movements.first()),
-            full.copy(assets = full.assets.map { it.copy(units = -1.0) }),
+            full.copy(assets = full.assets.map { it.copy(units = -1.0) }), full.copy(assets = full.assets.map { it.copy(name = " ") }),
+            full.copy(recurring = full.recurring.map { it.copy(amountMinor = 0) }), full.copy(movements = full.movements.map { it.copy(note = "x".repeat(201)) }),
         ).forEach { broken -> assertTrue("incompleta" in refused(Backup.seal(broken, password()))) }
         assertTrue("nueva" in refused(Backup.seal(empty.copy(version = 2), password())))
+    }
+
+    @Test fun `the screen notices that a table was left empty`() = runBlocking {
+        val ledger = Ledger(old)
+        fill(ledger)
+        val seen = async(Dispatchers.IO) { withTimeout(5_000) { old.dao().observeAssets().dropWhile { it.isNotEmpty() }.first() } }
+        old.dao().observeAssets().first { it.isNotEmpty() }
+        ledger.restore(empty)
+        assertTrue(seen.await().isEmpty())
+        assertTrue(ledger.snapshot().run { movements + parts + rules + assets + assetRules + budgets + recurring }.isEmpty())
     }
 
     @Test fun `a restore that fails halfway changes nothing`() = runBlocking {
