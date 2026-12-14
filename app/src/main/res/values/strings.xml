@@ -4,8 +4,9 @@
     <string name="add_statement">Añadir extracto</string>
     <string name="add_movement">Añadir gasto</string>
     <string name="add_movement_long">Añadir gasto rápido</string>
-    <string name="whats_new">Modo discreto: el ojo de Inicio oculta todos los importes.
-Deshacer al borrar un movimiento, descartar una sugerencia o ignorar un aviso.
-Autobloqueo a tu medida, alertas sin importes y borrado de todos los datos.
-Menos trabajo en segundo plano y versiones de prueba opcionales.</string>
+    <string name="whats_new">Puedes enseñar a la app a leer un aviso que no entendía.
+Dividir un pago en varias categorías, etiquetas, tiques cifrados y selección múltiple.
+Las retenciones no cuentan hasta el cargo real, y las devoluciones se unen a su compra.
+Más bancos: BBVA, CaixaBank, ING, Openbank, N26, Wise y PayPal.
+Modo discreto, deshacer y autobloqueo a tu medida.</string>
 </resources>
