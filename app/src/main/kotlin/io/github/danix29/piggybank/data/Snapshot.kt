@@ -31,6 +31,8 @@ data class Snapshot(
     val debts: List<DebtEntity> = emptyList(),
     val owed: List<OwedEntity> = emptyList(),
     val trips: List<TripEntity> = emptyList(),
+    val netWorth: List<NetWorthPointEntity> = emptyList(),
+    val assetEvents: List<AssetEventEntity> = emptyList(),
 ) {
     companion object {
         const val VERSION = 1

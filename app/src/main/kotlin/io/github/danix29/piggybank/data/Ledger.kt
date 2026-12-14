@@ -9,8 +9,10 @@ import io.github.danix29.piggybank.core.AssetType
 import io.github.danix29.piggybank.core.Categorizer
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Chosen
+import io.github.danix29.piggybank.core.DayPrice
 import io.github.danix29.piggybank.core.Deduplicator
 import io.github.danix29.piggybank.core.Entry
+import io.github.danix29.piggybank.core.Flow
 import io.github.danix29.piggybank.core.Kind
 import io.github.danix29.piggybank.core.Match
 import io.github.danix29.piggybank.core.Money
@@ -37,15 +39,18 @@ import io.github.danix29.piggybank.core.matchRefund
 import io.github.danix29.piggybank.core.matchesCharge
 import io.github.danix29.piggybank.core.merchantKey
 import io.github.danix29.piggybank.core.normalizeTag
+import io.github.danix29.piggybank.core.realizedGain
 import io.github.danix29.piggybank.core.ruleInCharge
 import io.github.danix29.piggybank.core.ruleKey
 import io.github.danix29.piggybank.core.tripTag
+import io.github.danix29.piggybank.core.unitsFromHistory
 import io.github.danix29.piggybank.receipts.ReceiptStore
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+import kotlin.math.roundToLong
 
 private val lineBreaks = Regex("""\s*[\r\n]+\s*""")
 
@@ -295,6 +300,8 @@ class Ledger(
                 val over = payment.endDay != null && next > payment.endDay
                 dao.putRecurring(payment.copy(nextDueDay = next, lastChargeMinor = abs(movement.amountMinor), paused = payment.paused || over))
                 movement = movement.copy(recurringId = payment.id)
+                val asset = payment.assetId?.takeIf { movement.amountMinor < 0 && movement.assetId == null }?.let { dao.asset(it) }
+                if (asset != null) movement = movement.copy(assetId = asset.id, category = Category.INVESTMENT, categoryByUser = true)
                 put(movement)
             }
         }
@@ -839,6 +846,8 @@ class Ledger(
     /** Its movements stay, without investment. */
     suspend fun deleteAsset(id: Long) = db.withTransaction {
         dao.forgetAsset(id)
+        dao.forgetAssetInRecurring(id)
+        dao.deleteEventsOfAsset(id)
         dao.deleteAssetRules(id)
         dao.deleteAsset(id)
     }
@@ -881,7 +890,7 @@ class Ledger(
         dao.clearMovements(); dao.clearParts(); dao.clearAccounts(); dao.clearRules(); dao.clearAliases(); dao.clearBudgets(); dao.clearRecurring()
         dao.clearDismissed(); dao.clearAssets(); dao.clearAssetRules(); dao.clearNotices(); dao.clearOutbox(); dao.clearSentAlerts(); dao.clearSplits(); dao.clearTags(); dao.clearTemplates()
         dao.clearCustomCategories(); dao.clearAdvancedRules(); dao.clearShopNames(); dao.clearSettings()
-        dao.clearGoals(); dao.clearWishes(); dao.clearDebts(); dao.clearOwed(); dao.clearTrips()
+        dao.clearGoals(); dao.clearWishes(); dao.clearDebts(); dao.clearOwed(); dao.clearTrips(); dao.clearNetWorth(); dao.clearAssetEvents()
         receipts?.deleteAll()
         dao.restoreAccounts(PiggyDatabase.DefaultAccounts.all)
         hints?.hasPendingNotices = false
@@ -896,6 +905,7 @@ class Ledger(
             splits = dao.allSplits(), tags = dao.allTags(), templates = dao.templates(),
             customCategories = dao.customCategories(), advancedRules = dao.advancedRules(), shopNames = dao.shopNames(), settings = dao.settings(),
             goals = dao.goals(), wishes = dao.wishes(), debts = dao.debts(), owed = dao.owedList(), trips = dao.trips(),
+            netWorth = dao.netWorthPoints(), assetEvents = dao.assetEvents(),
         )
     }
 
@@ -993,6 +1003,70 @@ class Ledger(
         dao.deleteTrip(id)
     }
 
+    // ---- net worth, income and sales of investments
+
+    /** One point a day, written when the app is opened. The same figures twice in a row add nothing. */
+    suspend fun recordNetWorth(day: Long, liquidMinor: Long, investedMinor: Long) {
+        require(investedMinor >= 0)
+        val last = dao.lastNetWorthPoint()
+        if (last != null && last.day == day && last.liquidMinor == liquidMinor && last.investedMinor == investedMinor) return
+        if (last != null && last.day > day) return
+        dao.putNetWorthPoint(NetWorthPointEntity(day, liquidMinor, investedMinor))
+    }
+
+    /** A dividend or interest. It adds to the total return and changes neither the cost nor the balances. */
+    suspend fun addAssetIncome(assetId: Long, kind: AssetEventKind, amountMinor: Long, at: Long) = change {
+        require(kind == AssetEventKind.DIVIDEND || kind == AssetEventKind.INTEREST)
+        require(amountMinor > 0 && dao.asset(assetId) != null)
+        dao.addAssetEvent(AssetEventEntity(assetId = assetId, kind = kind, at = at, amountMinor = amountMinor))
+    }
+
+    suspend fun deleteAssetEvent(id: Long) = change { dao.deleteAssetEvent(id) }
+
+    /**
+     * A sale of [fraction] of an asset that paid [proceedsMinor]. The cost and the units of that part leave the asset,
+     * so do not also link the withdrawal. The gain is an estimate, not a tax figure.
+     */
+    suspend fun sellAsset(assetId: Long, fraction: Double, proceedsMinor: Long, at: Long) = change {
+        val asset = dao.asset(assetId) ?: return@change
+        val gain = requireNotNull(realizedGain(asset.investedMinor, fraction, proceedsMinor)) { "bad sale" }
+        val cost = (asset.investedMinor * fraction).roundToLong()
+        dao.updateAsset(asset.shrunk(fraction))
+        dao.addAssetEvent(AssetEventEntity(assetId = assetId, kind = AssetEventKind.SALE, at = at, amountMinor = proceedsMinor, costMinor = cost, realizedMinor = gain))
+    }
+
+    /** Moves [fraction] of a fund into another one. The cost goes with it, and no gain is counted: it is not taxed yet. */
+    suspend fun switchFunds(fromId: Long, toId: Long, fraction: Double, at: Long) = change {
+        require(fromId != toId && fraction > 0 && fraction <= 1)
+        val from = dao.asset(fromId) ?: return@change
+        val to = dao.asset(toId) ?: return@change
+        val cost = (from.investedMinor * fraction).roundToLong()
+        val value = (from.holding.currentValueMinor * fraction).roundToLong()
+        dao.updateAsset(from.shrunk(fraction))
+        dao.updateAsset(to.copy(investedMinor = to.investedMinor + cost, manualValueMinor = if (to.symbol == null) (to.manualValueMinor ?: to.investedMinor) + value else to.manualValueMinor))
+        dao.addAssetEvent(AssetEventEntity(assetId = fromId, kind = AssetEventKind.SWITCH, at = at, amountMinor = value, costMinor = cost, toAssetId = toId))
+    }
+
+    private fun AssetEntity.shrunk(fraction: Double) = copy(
+        investedMinor = investedMinor - (investedMinor * fraction).roundToLong(), units = (units * (1 - fraction)).coerceAtLeast(0.0),
+        manualValueMinor = manualValueMinor?.let { it - (it * fraction).roundToLong() },
+    )
+
+    /** Units worked out from the price of the day of each contribution. Only for assets with a price source. */
+    suspend fun estimateUnitsFromHistory(assetId: Long, history: List<DayPrice>) = change {
+        val asset = dao.asset(assetId)?.takeIf { it.symbol != null && it.unitsEstimated } ?: return@change
+        val flows = dao.movementsOfAsset(assetId).filter { it.contributedMinor != 0L }.map { Flow(it.date(zone).toEpochDay(), -it.contributedMinor) }
+        val units = unitsFromHistory(flows, history) ?: return@change
+        dao.updateAsset(asset.copy(units = units, unitsAt = now()))
+    }
+
+    /** A recurring payment that is a contribution to an investment, or none. */
+    suspend fun setRecurringAsset(recurringId: Long, assetId: Long?) = change {
+        val payment = dao.recurring(recurringId) ?: return@change
+        require(assetId == null || dao.asset(assetId) != null)
+        dao.putRecurring(payment.copy(assetId = assetId))
+    }
+
     /** Replaces everything, or nothing if any row does not fit. The stored notices stay, so they are not read twice. */
     suspend fun restore(snapshot: Snapshot) = change {
         dao.clearMovements()
@@ -1012,7 +1086,7 @@ class Ledger(
         dao.clearAdvancedRules()
         dao.clearShopNames()
         dao.clearSettings()
-        dao.clearGoals(); dao.clearWishes(); dao.clearDebts(); dao.clearOwed(); dao.clearTrips()
+        dao.clearGoals(); dao.clearWishes(); dao.clearDebts(); dao.clearOwed(); dao.clearTrips(); dao.clearNetWorth(); dao.clearAssetEvents()
         dao.unlinkNotices()
         val known = snapshot.accounts.map { it.id }.toSet()
         dao.restoreAccounts(snapshot.accounts + PiggyDatabase.DefaultAccounts.all.filter { it.id !in known })
@@ -1034,6 +1108,7 @@ class Ledger(
         dao.restoreSettings(snapshot.settings)
         dao.restoreGoals(snapshot.goals); dao.restoreWishes(snapshot.wishes); dao.restoreDebts(snapshot.debts)
         dao.restoreOwed(snapshot.owed); dao.restoreTrips(snapshot.trips)
+        dao.restoreNetWorth(snapshot.netWorth); dao.restoreAssetEvents(snapshot.assetEvents)
         // A queued change of a movement that is gone would be read as a deletion, and the sheet should not lose it.
         dao.forgetOutboxUpdates()
         // The sheet may have a later state of the rest.

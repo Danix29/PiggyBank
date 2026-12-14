@@ -15,6 +15,7 @@ import io.github.danix29.piggybank.core.merchantKey
 import io.github.danix29.piggybank.core.ruleKey
 import io.github.danix29.piggybank.data.AccountEntity
 import io.github.danix29.piggybank.data.AssetDraft
+import io.github.danix29.piggybank.data.AssetEntity
 import io.github.danix29.piggybank.data.AssetRuleEntity
 import io.github.danix29.piggybank.data.Ledger
 import io.github.danix29.piggybank.data.MovementEntity
@@ -100,6 +101,8 @@ data class ImportFile(
     val bridge: BridgeAddress? = null,
     /** The PC has reviewed the categories: they replace the ones of movements already imported. */
     val replaceCategories: Boolean = false,
+    /** Assets already on the phone take the figures of the file instead of being left alone. */
+    val updateAssets: Boolean = false,
 ) {
     companion object {
         const val NAME = "piggybank-import.json"
@@ -150,7 +153,7 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
             learn(file.movements, file.replaceCategories)
             if (file.replaceCategories) replaceCategories(file.movements)
             addRecurring(file.recurring)
-            addMovements(file.movements).also { addAssets(file.assets) }
+            addMovements(file.movements).also { addAssets(file.assets, file.updateAssets) }
         }
         ledger.changed()
         return added
@@ -179,10 +182,13 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
     }
 
     /** The ones the user already has stay as they are: their figures may have changed on the phone since then. */
-    private suspend fun addAssets(incoming: List<ImportedAsset>) {
+    private suspend fun addAssets(incoming: List<ImportedAsset>, update: Boolean) {
         incoming.forEach { item ->
-            val known = dao.assets().any { it.accountId == item.accountId && ((item.isin != null && it.isin == item.isin) || it.name == item.name.trim()) }
-            if (known) return@forEach
+            val known = dao.assets().find { it.accountId == item.accountId && ((item.isin != null && it.isin == item.isin) || it.name == item.name.trim()) }
+            if (known != null) {
+                if (update) updateKnown(known, item)
+                return@forEach
+            }
             val payer = item.paidFrom ?: item.accountId
             val rules = item.keywords.map { AssetRule(payer.orEmpty(), merchantKey(it), NEW) }
             val names = listOf(AssetName(NEW, item.name, item.isin, payer))
@@ -197,6 +203,20 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
             rules.forEach { dao.putAssetRule(AssetRuleEntity(it.accountId, it.merchantKey, id)) }
             if (item.replacesBalance) dao.accounts().find { it.id == item.accountId }?.let { ledger.startBalance(it, item.cashLeftMinor) }
         }
+    }
+
+    /** Only the figures the file brings change, and the same file twice changes nothing more. */
+    private suspend fun updateKnown(old: AssetEntity, item: ImportedAsset) {
+        val symbol = item.symbol ?: old.symbol
+        ledger.saveAsset(
+            old.id,
+            AssetDraft(
+                name = old.name, type = old.type, accountId = old.accountId, isin = old.isin ?: item.isin, symbol = symbol,
+                investedMinor = item.investedMinor ?: old.investedMinor,
+                units = item.units ?: old.units.takeIf { symbol != null && it > 0 }, unitsExact = if (item.units != null) item.unitsExact else !old.unitsEstimated,
+                manualValueMinor = item.manualValueMinor ?: old.manualValueMinor,
+            ),
+        )
     }
 
     /** Payments the user already has stay as they are. */

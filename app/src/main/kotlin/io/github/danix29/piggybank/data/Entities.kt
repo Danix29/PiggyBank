@@ -279,6 +279,8 @@ data class RecurringEntity(
     @ColumnInfo(defaultValue = "0") val paused: Boolean = false,
     /** What the last matching charge was, to notice a price that rose. */
     val lastChargeMinor: Long? = null,
+    /** The investment its charges are contributions to. */
+    val assetId: Long? = null,
 ) {
     fun toCore() = Recurring(
         id, name, amountMinor, accountId, frequency, anchorDay, LocalDate.ofEpochDay(nextDueDay), income, endDay?.let(LocalDate::ofEpochDay), paused,
@@ -358,3 +360,32 @@ data class TripEntity(
 ) {
     fun toCore() = io.github.danix29.piggybank.core.Trip(id, name, startDay, endDay, budgetMinor)
 }
+
+/** One point of the history of the net worth, written when the app is opened. */
+@Serializable
+@Entity(tableName = "net_worth_point")
+data class NetWorthPointEntity(@PrimaryKey val day: Long, val liquidMinor: Long, val investedMinor: Long) {
+    val totalMinor: Long get() = liquidMinor + investedMinor
+}
+
+enum class AssetEventKind(val label: String) {
+    DIVIDEND("Dividendo"), INTEREST("Interés"), SALE("Venta"), SWITCH("Traspaso entre fondos"),
+}
+
+/** What happened to an investment besides contributions: income, sales and switches between funds. */
+@Serializable
+@Entity(tableName = "asset_event", indices = [Index("assetId")])
+data class AssetEventEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val assetId: Long,
+    val kind: AssetEventKind,
+    val at: Long,
+    /** Income received, or what a sale paid. */
+    val amountMinor: Long,
+    /** The cost that went with what was sold or moved. */
+    val costMinor: Long = 0,
+    /** Estimated gain of a sale. Zero for a switch, which does not pay tax until the money comes out. */
+    val realizedMinor: Long = 0,
+    /** The fund a switch went to. */
+    val toAssetId: Long? = null,
+)

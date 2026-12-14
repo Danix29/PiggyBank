@@ -195,6 +195,21 @@ interface PiggyDao {
     @Query("DELETE FROM trip WHERE id = :id") suspend fun deleteTrip(id: Long)
     @Query("DELETE FROM trip") suspend fun clearTrips()
     @Insert suspend fun restoreTrips(all: List<TripEntity>)
+    @Query("SELECT * FROM net_worth_point ORDER BY day") suspend fun netWorthPoints(): List<NetWorthPointEntity>
+    @Query("SELECT * FROM net_worth_point ORDER BY day") fun observeNetWorth(): Flow<List<NetWorthPointEntity>>
+    @Query("SELECT * FROM net_worth_point ORDER BY day DESC LIMIT 1") suspend fun lastNetWorthPoint(): NetWorthPointEntity?
+    @Upsert suspend fun putNetWorthPoint(point: NetWorthPointEntity)
+    @Query("DELETE FROM net_worth_point") suspend fun clearNetWorth()
+    @Insert suspend fun restoreNetWorth(all: List<NetWorthPointEntity>)
+    @Query("SELECT * FROM asset_event ORDER BY at") suspend fun assetEvents(): List<AssetEventEntity>
+    @Query("SELECT * FROM asset_event ORDER BY at") fun observeAssetEvents(): Flow<List<AssetEventEntity>>
+    @Query("SELECT * FROM asset_event WHERE id = :id") suspend fun assetEvent(id: Long): AssetEventEntity?
+    @Insert suspend fun addAssetEvent(event: AssetEventEntity): Long
+    @Query("DELETE FROM asset_event WHERE id = :id") suspend fun deleteAssetEvent(id: Long)
+    @Query("DELETE FROM asset_event WHERE assetId = :id OR toAssetId = :id") suspend fun deleteEventsOfAsset(id: Long)
+    @Query("DELETE FROM asset_event") suspend fun clearAssetEvents()
+    @Insert suspend fun restoreAssetEvents(all: List<AssetEventEntity>)
+    @Query("UPDATE recurring SET assetId = NULL WHERE assetId = :id") suspend fun forgetAssetInRecurring(id: Long)
     @Query("UPDATE movement SET debtId = NULL WHERE debtId = :id") suspend fun unlinkDebt(id: Long)
     @Query("SELECT COALESCE(SUM(-amountMinor), 0) FROM movement WHERE debtId = :id") suspend fun paidOnDebt(id: Long): Long
     @Query("DELETE FROM movement_tag WHERE tag = :tag") suspend fun deleteTagNamed(tag: String)
@@ -294,8 +309,9 @@ suspend fun PiggyDao.monthSpending(month: YearMonth, zone: ZoneId): Map<Category
         SplitEntity::class, MovementTagEntity::class, ReadingTemplateEntity::class,
         CustomCategoryEntity::class, AdvancedRuleEntity::class, ShopNameEntity::class, SettingEntity::class,
         GoalEntity::class, WishEntity::class, DebtEntity::class, OwedEntity::class, TripEntity::class,
+        NetWorthPointEntity::class, AssetEventEntity::class,
     ],
-    version = 5,
+    version = 6,
 )
 abstract class PiggyDatabase : RoomDatabase() {
     abstract fun dao(): PiggyDao
@@ -382,12 +398,22 @@ abstract class PiggyDatabase : RoomDatabase() {
             ).forEach(db::execSQL)
         }
 
+        /** The history of the net worth, income and sales of investments, and recurring payments that feed one. */
+        val FROM_5_TO_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) = listOf(
+                "ALTER TABLE `recurring` ADD COLUMN `assetId` INTEGER",
+                "CREATE TABLE IF NOT EXISTS `net_worth_point` (`day` INTEGER NOT NULL, `liquidMinor` INTEGER NOT NULL, `investedMinor` INTEGER NOT NULL, PRIMARY KEY(`day`))",
+                "CREATE TABLE IF NOT EXISTS `asset_event` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `assetId` INTEGER NOT NULL, `kind` TEXT NOT NULL, `at` INTEGER NOT NULL, `amountMinor` INTEGER NOT NULL, `costMinor` INTEGER NOT NULL, `realizedMinor` INTEGER NOT NULL, `toAssetId` INTEGER)",
+                "CREATE INDEX IF NOT EXISTS `index_asset_event_assetId` ON `asset_event` (`assetId`)",
+            ).forEach(db::execSQL)
+        }
+
         fun open(context: Context): PiggyDatabase = build(context, "piggybank.db", 2, TimeUnit.MINUTES)
 
         /** SQLite frees its caches when nobody uses it and reopens by itself with the next notice. */
         @OptIn(ExperimentalRoomApi::class)
         fun build(context: Context, name: String, idle: Long, unit: TimeUnit): PiggyDatabase =
             Room.databaseBuilder(context, PiggyDatabase::class.java, name).addCallback(DefaultAccounts)
-                .addMigrations(FROM_1_TO_2, FROM_2_TO_3, FROM_3_TO_4, FROM_4_TO_5).setAutoCloseTimeout(idle, unit).build()
+                .addMigrations(FROM_1_TO_2, FROM_2_TO_3, FROM_3_TO_4, FROM_4_TO_5, FROM_5_TO_6).setAutoCloseTimeout(idle, unit).build()
     }
 }
