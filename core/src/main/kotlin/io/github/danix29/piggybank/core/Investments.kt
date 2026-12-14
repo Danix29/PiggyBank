@@ -95,9 +95,15 @@ data class AssetRule(val accountId: String, val merchantKey: String, val assetId
  * Then what the user chose before, and last the only asset of the account with that name.
  */
 fun matchAsset(concept: String, accountId: String?, assets: List<AssetName>, rules: List<AssetRule>): Long? {
-    findIsin(concept)?.let { isin -> return assets.firstOrNull { it.isin == isin }?.id }
+    findIsin(concept)?.let { isin ->
+        // Two portfolios may hold the same fund.
+        val same = assets.filter { it.isin == isin }
+        return (same.firstOrNull { it.accountId == accountId } ?: same.firstOrNull())?.id
+    }
     val key = merchantKey(concept)
-    if (key.isNotEmpty()) rules.firstOrNull { it.accountId == accountId.orEmpty() && it.merchantKey == key }?.let { return it.assetId }
+    val own = rules.filter { it.accountId == accountId.orEmpty() }.associate { it.merchantKey to it.assetId }
+    // As with the categories, a shorter name of the same shop is enough.
+    if (key.isNotEmpty()) ruleInCharge(own.keys, key)?.let { return own.getValue(it) }
     return assets.filter { accountId != null && it.accountId == accountId && likeness(it.name, concept) == Likeness.SAME }.singleOrNull()?.id
 }
 
