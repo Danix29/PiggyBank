@@ -43,7 +43,7 @@ data class RawNotice(val source: Source, val key: String, val title: String, val
 
 /**
  * What the user typed about an investment. A null figure is unknown and is worked out from the contributions.
- * [unitsExact] means that the units were copied from the broker.
+ * [unitsExact] means that the units were copied from the broker; otherwise they are kept, but shown as an estimate.
  */
 data class AssetDraft(
     val name: String,
@@ -417,9 +417,10 @@ class Ledger(
     }.also { onChange() }
 
     suspend fun setBalance(accountId: String, minor: Long?) = change {
-        dao.accounts().find { it.id == accountId }
-            ?.let { dao.putAccount(it.copy(openingMinor = minor, openingAt = now())) }
+        dao.accounts().find { it.id == accountId }?.let { startBalance(it, minor) }
     }
+
+    suspend fun startBalance(account: AccountEntity, minor: Long?) = dao.putAccount(account.copy(openingMinor = minor, openingAt = now()))
 
     /** [prefix] is the app it belongs to; without one the account stands on its own. */
     suspend fun addAccount(prefix: String, label: String, minor: Long?) = change {
@@ -477,11 +478,11 @@ class Ledger(
                 symbol == null -> 0.0
                 // Estimated units follow the money, so correcting what was paid does not invent a gain or a loss.
                 sameUnits && !unitsExact && old!!.investedMinor > 0 -> units!! * invested.coerceAtLeast(0) / old.investedMinor
-                units != null && (unitsExact || sameUnits) -> units
+                units != null -> units
                 else -> estimateUnits(invested, price)?.coerceAtLeast(0.0) ?: 0.0
             },
             unitsEstimated = units == null || !unitsExact,
-            unitsAt = if (sameUnits) old!!.unitsAt else if (units != null && unitsExact) now() else investedAt,
+            unitsAt = if (sameUnits) old!!.unitsAt else if (units != null) now() else investedAt,
             investedMinor = invested, investedAt = investedAt, lastPrice = price,
             dayChangePct = if (quote != null) quote.dayChangePct else old?.dayChangePct.takeIf { samePrice },
             priceAt = if (quote != null || (symbol == null && !sameManual)) now() else old?.priceAt.takeIf { samePrice } ?: 0,

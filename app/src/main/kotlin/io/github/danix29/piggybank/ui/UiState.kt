@@ -62,6 +62,12 @@ data class UiState(
     val portfolio: Portfolio = portfolioOf(assets.map { it.holding })
     val netWorth: Long = netWorth(balances, portfolio)
 
+    /** The funds of one account are a single portfolio for the user. Largest first. */
+    val portfolios: List<AssetGroup> = assets.groupBy { it.accountId ?: "asset ${it.id}" }.map { (key, all) ->
+        val sorted = all.sortedByDescending { it.holding.currentValueMinor }
+        AssetGroup(key, if (all.size == 1) all.single().name else accountLabel(key) ?: bankOf(key).label, sorted, portfolioOf(all.map { it.holding }))
+    }.sortedByDescending { it.total.valueMinor }
+
     /** Contributions that still belong to no investment, together by shop and account. */
     val unassigned: List<Contributions> = movements
         .filter { it.category == Category.INVESTMENT && it.assetId == null && !it.pending && it.transferId == null }
@@ -89,6 +95,8 @@ data class UiState(
 }
 
 data class Forecast(val total: Long, val upcoming: Long)
+
+data class AssetGroup(val key: String, val label: String, val assets: List<AssetEntity>, val total: Portfolio)
 
 data class Contributions(val name: String, val accountId: String?, val movements: List<MovementEntity>) {
     val total: Long get() = movements.sumOf { it.contributedMinor }

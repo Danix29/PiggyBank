@@ -235,7 +235,7 @@ class SyncTest {
     @Test fun `typed figures of an investment win and its old balance stops counting`() = runBlocking {
         ledger.setBalance("myinvestor", 110_000)
         contribute(-5_000, "Compra IE00B03HD191", account = "myinvestor")
-        val fund = """{"name":"Fondo","type":"FUND","accountId":"myinvestor","isin":"IE00B03HD191","symbol":"FT:IE00B03HD191","units":12.5,"unitsExact":true,"investedMinor":100000,"replacesBalance":true}"""
+        val fund = """{"name":"Fondo","type":"FUND","accountId":"myinvestor","isin":"IE00B03HD191","symbol":"FT:IE00B03HD191","units":12.5,"unitsExact":true,"investedMinor":100000,"replacesBalance":true,"cashLeftMinor":4192}"""
         val copy = fund.replace("myinvestor", "revolut").replace("\"Fondo\"", "\"Otra cartera\"")
         importer.run(assets(fund, copy)!!)
         importer.run(assets(fund.replace("\"Fondo\"", "\"Otro nombre\""))!!)
@@ -244,7 +244,11 @@ class SyncTest {
         val asset = dao.assets().single { it.accountId == "myinvestor" }
         assertEquals(listOf(100_000L, 12.5, false), listOf(asset.investedMinor, asset.units, asset.unitsEstimated))
         assertEquals(asset.id, dao.movements().single().assetId)
-        assertEquals("not twice in the net worth", null, balances(dao.accounts(), dao.movements())["myinvestor"])
+        assertEquals("only what was not invested", 4_192L, balances(dao.accounts(), dao.movements())["myinvestor"])
+        assertEquals("MyInvestor", dao.accounts().single { it.id == "myinvestor" }.label)
+        ledger.setBalance("santander", 500)
+        importer.run(assets(fund.replace("myinvestor", "santander").replace(",\"cashLeftMinor\":4192", ""))!!)
+        assertEquals("not twice in the net worth", null, balances(dao.accounts(), dao.movements())["santander"])
     }
 
     @Test fun `investments that cannot be used refuse the whole file`() {

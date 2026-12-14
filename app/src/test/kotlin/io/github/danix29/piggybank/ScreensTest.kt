@@ -75,6 +75,7 @@ class ScreensTest {
         assets = listOf(
             AssetEntity(1, "Fondo Mundo Ejemplo", AssetType.FUND, "myinvestor", symbol = "F.F", units = 12.3456, unitsEstimated = true, investedMinor = 100_000, lastPrice = 92.5, dayChangePct = 0.42, priceAt = now - 900_000),
             AssetEntity(2, "Moneda Ejemplo", AssetType.CRYPTO, "revolut", symbol = "C-EUR", units = 0.004512, unitsEstimated = false, investedMinor = 22_000, lastPrice = 44_280.0, dayChangePct = -1.3, priceAt = now - 900_000),
+            AssetEntity(4, "Fondo Europa Ejemplo", AssetType.FUND, "myinvestor", symbol = "E.F", units = 3.0, unitsEstimated = false, investedMinor = 32_000, lastPrice = 98.1, dayChangePct = -0.2, priceAt = now - 900_000),
             AssetEntity(3, "Plan Ejemplo", AssetType.PENSION, investedMinor = 80_000, manualValueMinor = 85_000),
         ),
         shortfalls = listOf(Shortfall(1, "b100", soon, 500)),
@@ -110,6 +111,10 @@ class ScreensTest {
         compose.onNodeWithText("1 aportación sin asignar").performClick()
         compose.onNodeWithText("Aportaciones sin asignar").assertExists()
         shoot("investments-dark")
+        compose.onNodeWithText("Fondo Europa Ejemplo").assertDoesNotExist()
+        compose.onNodeWithText("2 valores", substring = true).performScrollTo().performClick()
+        compose.onNodeWithText("Fondo Europa Ejemplo").performScrollTo()
+        shoot("investments-open-dark")
         compose.onNodeWithText("Plan Ejemplo").performScrollTo()
         shoot("investments-end-dark")
         compose.onNodeWithText("Añadir inversión").performScrollTo().performClick()

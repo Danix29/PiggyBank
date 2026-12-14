@@ -135,9 +135,8 @@ fun InvestmentsSection(state: UiState, onOpen: () -> Unit) = Section("Inversione
         Gain(portfolio.gainMinor, portfolio.gainPct)
         portfolio.dayChangeMinor?.let { Muted("Última sesión ${formatSigned(it)}") }
     }
-    state.assets.sortedByDescending { it.holding.currentValueMinor }.take(3).forEach { asset ->
-        val holding = asset.holding
-        Line(asset.name, holding.gainPct?.let(::formatChange), formatMoney(holding.currentValueMinor), onClick = onOpen)
+    state.portfolios.take(5).forEach { group ->
+        Line(group.label, group.total.gainPct?.let(::formatChange), formatMoney(group.total.valueMinor), onClick = onOpen)
     }
     val count = state.unassigned.sumOf { it.movements.size }
     if (count > 0) {
@@ -182,11 +181,13 @@ fun InvestmentsScreen(state: UiState, prices: Prices, act: Act, onClose: () -> U
                 }
             }
         }
-        AssetType.entries.forEach { type ->
-            val assets = state.assets.filter { it.type == type }.sortedByDescending { it.holding.currentValueMinor }
-            if (assets.isNotEmpty()) Section(type.label) { assets.forEach { AssetPanel(it, state) { editing = it.id } } }
+        Section("Carteras") {
+            state.portfolios.forEach { group ->
+                val single = group.assets.singleOrNull()
+                if (single != null) AssetPanel(single, state) { editing = single.id } else GroupPanel(group) { editing = it.id }
+            }
         }
-        Row(Modifier.padding(top = 20.dp)) { SecondaryButton("Añadir inversión") { adding = true } }
+        Row(Modifier.padding(top = 10.dp)) { SecondaryButton("Añadir inversión") { adding = true } }
     }
     editing?.let { id -> state.assets.find { it.id == id } }?.let { AssetEditor(it, null, state, act) { editing = null } }
     if (adding) AssetEditor(null, null, state, act) { adding = false }
@@ -211,6 +212,31 @@ private fun Summary(portfolio: Portfolio) = Column(Modifier.padding(top = 12.dp)
     Muted("Aportado ${formatMoney(portfolio.investedMinor)}$day")
 }
 
+/** Several funds of the same account. Touching it shows them, and touching one of them edits it. */
+@Composable
+private fun GroupPanel(group: AssetGroup, onOpen: (AssetEntity) -> Unit) {
+    var open by rememberSaveable(group.key) { mutableStateOf(false) }
+    val total = group.total
+    Panel(onClick = { open = !open }) {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+            Text(group.label, Modifier.weight(1f), fontWeight = FontWeight.Medium)
+            Text(formatMoney(total.valueMinor), fontWeight = FontWeight.Medium)
+        }
+        Gain(total.gainMinor, total.gainPct)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            BankDot(bankOf(group.key))
+            val day = total.dayChangeMinor?.let { " · Última sesión ${formatSigned(it)}" }.orEmpty()
+            Muted("Aportado ${formatMoney(total.investedMinor)}$day")
+        }
+        Muted("${group.assets.size} valores · ${if (open) "Toca para ocultarlos" else "Toca para verlos"}")
+        if (open) group.assets.forEach { asset ->
+            val holding = asset.holding
+            val detail = listOfNotNull(holding.gainPct?.let(::formatChange), "Estimado".takeIf { asset.symbol != null && asset.unitsEstimated })
+            Line(asset.name, detail.joinToString(" · ").ifEmpty { null }, formatMoney(holding.currentValueMinor), onClick = { onOpen(asset) })
+        }
+    }
+}
+
 @Composable
 private fun AssetPanel(asset: AssetEntity, state: UiState, onClick: () -> Unit) = Panel(onClick = onClick) {
     val holding = asset.holding
@@ -222,7 +248,7 @@ private fun AssetPanel(asset: AssetEntity, state: UiState, onClick: () -> Unit) 
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (asset.accountId != null) BankDot(bankOf(asset.accountId))
         val details = listOfNotNull(
-            state.accountLabel(asset.accountId), "Aportado ${formatMoney(holding.investedMinor)}", holding.dayChangePct?.let { "Última sesión ${formatChange(it)}" },
+            asset.type.label, state.accountLabel(asset.accountId), "Aportado ${formatMoney(holding.investedMinor)}", holding.dayChangePct?.let { "Última sesión ${formatChange(it)}" },
         )
         Muted(details.joinToString(" · "))
     }

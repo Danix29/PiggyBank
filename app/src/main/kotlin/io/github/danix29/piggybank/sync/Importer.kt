@@ -73,6 +73,8 @@ data class ImportedAsset(
     val paidFrom: String? = null,
     /** The balance of [accountId] was this investment, so it stops counting on its own. */
     val replacesBalance: Boolean = false,
+    /** What is left in that account without investing, when [replacesBalance]. */
+    val cashLeftMinor: Long? = null,
 ) {
     internal fun isValid(): Boolean = name.isNotBlank() && name.length <= MAX_NAME && (isin == null || isIsin(isin)) &&
         (symbol == null || QuoteParser.isSymbol(symbol) || (symbol.startsWith("FT:") && isIsin(symbol.removePrefix("FT:")))) &&
@@ -189,7 +191,7 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
             )
             val id = ledger.saveAsset(null, draft, contributions.map { it.id })
             rules.forEach { dao.putAssetRule(AssetRuleEntity(it.accountId, it.merchantKey, id)) }
-            if (item.replacesBalance) dao.accounts().find { it.id == item.accountId }?.let { dao.putAccount(it.copy(openingMinor = null)) }
+            if (item.replacesBalance) dao.accounts().find { it.id == item.accountId }?.let { ledger.startBalance(it, item.cashLeftMinor) }
         }
     }
 
