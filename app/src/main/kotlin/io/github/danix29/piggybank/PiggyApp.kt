@@ -34,7 +34,8 @@ open class PiggyApp : Application(), Configuration.Provider {
     val bridge by lazy { BridgeStore(this) }
     val hints by lazy { WorkHints(this) }
     val ledger by lazy { Ledger(database, hints = hints, onChange = { alerts.check(); syncPending() }) }
-    val quotes by lazy { QuoteClient() }
+    private val lazyQuotes = lazy { QuoteClient() }
+    val quotes by lazyQuotes
     val portfolio by lazy { PortfolioRefresher(database.dao(), ledger, quotes) }
     val importFile get() = File(getExternalFilesDir(null), ImportFile.NAME)
     val updater by lazy { Updater(this, scope) }
@@ -49,7 +50,7 @@ open class PiggyApp : Application(), Configuration.Provider {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         // Exchange rates are asked again in a moment; nothing else is kept only in memory.
-        quotes.clear()
+        if (lazyQuotes.isInitialized()) quotes.clear()
     }
 
     /** On demand: starting only to listen to notices does not need it. */

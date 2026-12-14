@@ -115,6 +115,16 @@ interface PiggyDao {
 
     @Query("SELECT * FROM part") suspend fun allParts(): List<PartEntity>
     @Query("SELECT * FROM dismissed_suggestion") suspend fun dismissed(): List<DismissedSuggestionEntity>
+    @Query("DELETE FROM movement") suspend fun clearMovements()
+    @Query("DELETE FROM part") suspend fun clearParts()
+    @Query("DELETE FROM account") suspend fun clearAccounts()
+    @Query("DELETE FROM rule") suspend fun clearRules()
+    @Query("DELETE FROM alias") suspend fun clearAliases()
+    @Query("DELETE FROM budget") suspend fun clearBudgets()
+    @Query("DELETE FROM recurring") suspend fun clearRecurring()
+    @Query("DELETE FROM dismissed_suggestion") suspend fun clearDismissed()
+    @Query("DELETE FROM asset") suspend fun clearAssets()
+    @Query("DELETE FROM asset_rule") suspend fun clearAssetRules()
     @Insert suspend fun restoreAccounts(all: List<AccountEntity>)
     @Insert suspend fun restoreParts(all: List<PartEntity>)
     @Insert suspend fun restoreRules(all: List<RuleEntity>)

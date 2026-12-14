@@ -145,6 +145,18 @@ class BackgroundTest {
 
     @Test
     @Config(application = ColdApp::class)
+    fun `freeing memory creates nothing`() {
+        val app = ApplicationProvider.getApplicationContext<ColdApp>()
+        fun quotes() = (PiggyApp::class.java.getDeclaredField("lazyQuotes").apply { isAccessible = true }.get(app) as Lazy<*>).isInitialized()
+        app.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+        assertFalse(quotes())
+        app.quotes
+        app.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+        assertTrue(quotes())
+    }
+
+    @Test
+    @Config(application = ColdApp::class)
     fun `pending work is remembered until it is done`() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<ColdApp>()
         assertTrue("unknown counts as pending", app.hints.hasPendingNotices && app.hints.hasPendingOutbox)

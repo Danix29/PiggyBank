@@ -549,8 +549,16 @@ class Ledger(
 
     /** Replaces everything, or nothing if any row does not fit. The stored notices stay, so they are not read twice. */
     suspend fun restore(snapshot: Snapshot) = change {
-        listOf("movement", "part", "account", "rule", "alias", "budget", "recurring", "dismissed_suggestion", "asset", "asset_rule")
-            .forEach { db.openHelper.writableDatabase.execSQL("DELETE FROM $it") }
+        dao.clearMovements()
+        dao.clearParts()
+        dao.clearAccounts()
+        dao.clearRules()
+        dao.clearAliases()
+        dao.clearBudgets()
+        dao.clearRecurring()
+        dao.clearDismissed()
+        dao.clearAssets()
+        dao.clearAssetRules()
         dao.unlinkNotices()
         val known = snapshot.accounts.map { it.id }.toSet()
         dao.restoreAccounts(snapshot.accounts + PiggyDatabase.DefaultAccounts.all.filter { it.id !in known })
