@@ -27,6 +27,7 @@ class Change:
     amount_minor: int
     account: str
     internal: bool
+    note: str = ""
 
 
 class Bridge:
@@ -46,7 +47,7 @@ class Bridge:
             for row in reply["changes"]:
                 change = Change(
                     row["uid"], row["order"], row["deleted"], row["date"], row["concept"], row["category"],
-                    row["type"], row["amountMinor"], row["account"], row["internal"],
+                    row["type"], row["amountMinor"], row["account"], row["internal"], row.get("note", ""),
                 )
                 latest[change.uid] = change
                 since = max(since, change.order)

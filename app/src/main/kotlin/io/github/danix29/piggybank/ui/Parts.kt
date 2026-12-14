@@ -141,6 +141,7 @@ fun MovementRow(movement: MovementEntity, state: UiState, showDate: Boolean = fa
                 if (showDate) movement.date(state.zone).short() else null,
                 if (movement.transferId != null) "Traspaso" else movement.category.label,
                 if (movement.pending) "Por revisar" else null,
+                movement.note.ifEmpty { null },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (movement.accountId != null) BankDot(bankOf(movement.accountId))

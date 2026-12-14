@@ -106,6 +106,20 @@ def test_no_text_becomes_a_formula(book: Path) -> None:
     assert all(cell.data_type != "f" for cell in cells)
 
 
+def test_only_a_note_from_the_app_touches_the_notes(book: Path) -> None:
+    run(book, change("h1", 1, concept="Corregido"), change("h2", 2, note="con Ana"), change("n1", 3, note="=1+1"), change("n2", 4))
+    assert {row[10]: row[8] for row in rows(book)} == {"h1": "mi nota", "h0": "mi nota", "h2": "con Ana", "h3": "mi nota", "n1": "=1+1", "n2": None}
+    sheet = openpyxl.load_workbook(book)[SHEET]
+    assert all(sheet.cell(row, 9).data_type != "f" for row in range(4, 10))
+
+
+def test_old_sheets_without_notes_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    row = {"uid": "a", "order": 1, "deleted": False, "date": "2026-12-13", "concept": "x", "category": "Otros", "type": "Gasto", "amountMinor": 1, "account": "B", "internal": False}
+    reply = {"ok": True, "more": False, "changes": [row, {**row, "uid": "b", "order": 2, "note": "hola"}]}
+    monkeypatch.setattr(bridge_module.urllib.request, "urlopen", lambda request, timeout: Response(reply))
+    assert [c.note for c in Bridge(URL, "s").pull(0)] == ["", "hola"]
+
+
 class Stubborn:
     """Excel objects that refuse to close."""
 

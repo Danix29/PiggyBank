@@ -20,6 +20,7 @@ data class Change(
     val amountMinor: Long = 0,
     val account: String = "",
     val internal: Boolean = false,
+    val note: String = "",
 )
 
 private const val BATCH = 200
@@ -49,5 +50,6 @@ private fun OutboxEntity.toChange(movement: MovementEntity?, accounts: Map<Strin
         // Same rule as the summary: a refund reduces expenses instead of adding income.
         type = if (movement.amountMinor < 0 || movement.refund) "Gasto" else "Ingreso",
         amountMinor = movement.amountMinor, account = accounts[movement.accountId].orEmpty(), internal = movement.internal,
+        note = movement.note.take(MAX_TEXT),
     )
 }

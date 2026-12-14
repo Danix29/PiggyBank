@@ -37,6 +37,8 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
+private val lineBreaks = Regex("""\s*[\r\n]+\s*""")
+
 data class RawNotice(val source: Source, val key: String, val title: String, val text: String, val originAt: Long)
 
 /**
@@ -274,6 +276,7 @@ class Ledger(
         dao.moveNotices(id, target.id)
         dao.reviewsOf(id).forEach { put(it.copy(reviewOf = target.id)) }
         remove(doubt)
+        if (target.note.isEmpty() && doubt.note.isNotEmpty()) put(target.copy(note = doubt.note))
         derive(target.id)
         settle(target.id)
     }
@@ -331,11 +334,11 @@ class Ledger(
     /** The two names are asked about again the next time. */
     suspend fun deleteAlias(alias: AliasEntity) = dao.deleteAlias(alias.first, alias.second)
 
-    suspend fun addManual(amountMinor: Long, concept: String, category: Category, accountId: String?, at: Long) = change {
+    suspend fun addManual(amountMinor: Long, concept: String, category: Category, accountId: String?, at: Long, note: String = "") = change {
         val id = dao.addMovement(
             MovementEntity(
                 uid = UUID.randomUUID().toString(), amountMinor = amountMinor, concept = concept.trim(), kind = Kind.OTHER,
-                at = at, accountId = accountId, category = category, categoryByUser = true, fixed = true,
+                at = at, accountId = accountId, category = category, categoryByUser = true, fixed = true, note = note.cleanNote(),
             ),
         )
         settle(id)
@@ -344,6 +347,11 @@ class Ledger(
     suspend fun update(id: Long, amountMinor: Long, concept: String, accountId: String?, at: Long) = edit(id) {
         it.copy(amountMinor = amountMinor, currency = EUR, concept = concept.trim(), accountId = accountId, at = at, needsCheck = false, fixed = true)
     }
+
+    /** Only the note: the amount and the shop still follow the notices. */
+    suspend fun setNote(id: Long, note: String) = edit(id) { it.copy(note = note.cleanNote()) }
+
+    private fun String.cleanNote() = replace(lineBreaks, " ").trim().take(MAX_NOTE)
 
     /** The notice stays stored without a movement, so rereading it does not bring the movement back. */
     suspend fun delete(id: Long) = change {

@@ -152,3 +152,26 @@ test('long lists come in pages', () => {
   assert.equal(second.more, false);
   assert.equal(first.changes.length + second.changes.length, 600);
 });
+
+test('notes travel, can be deleted and never become a formula', () => {
+  const { call, rows } = start();
+  const note = () => call('pull', { since: 0 }).changes[0].note;
+  call('push', { changes: [change('a', { note: '=HYPERLINK("http://example.com")' })] });
+  assert.equal(rows()[1][11], '=HYPERLINK("http://example.com")');
+  assert.equal(note(), '=HYPERLINK("http://example.com")');
+  call('push', { changes: [change('a', { changedAt: 2 })] });
+  assert.equal(note(), '=HYPERLINK("http://example.com")', 'an app without notes does not delete it');
+  call('push', { changes: [change('a', { changedAt: 3, note: '' })] });
+  assert.equal(note(), '');
+  for (const bad of ['x'.repeat(301), 5, null]) assert.equal(call('push', { changes: [change('b', { note: bad })] }).error, 'bad change');
+});
+
+test('a sheet from before the notes keeps its rows and gains the column', () => {
+  const { call, rows } = start();
+  call('push', { changes: [change('a')] });
+  rows().forEach((row) => { row.length = 11; });
+  assert.equal(call('pull', { since: 0 }).changes[0].note, '');
+  assert.equal(rows()[0][11], 'Nota');
+  call('push', { changes: [change('b', { note: 'con Ana' })] });
+  assert.deepEqual(call('pull', { since: 0 }).changes.map((c) => [c.uid, c.note]), [['a', ''], ['b', 'con Ana']]);
+});

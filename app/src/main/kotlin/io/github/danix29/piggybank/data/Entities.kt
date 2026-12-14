@@ -23,6 +23,8 @@ import java.time.ZoneId
 
 const val EUR = "EUR"
 
+const val MAX_NOTE = 200
+
 enum class NoticeStatus { PENDING, DONE, IGNORED, UNRECOGNIZED }
 
 /** Raw notice, stored before any parsing so a failure never loses it. */
