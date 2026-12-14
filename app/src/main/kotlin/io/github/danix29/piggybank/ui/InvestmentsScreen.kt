@@ -124,6 +124,7 @@ fun NetWorthSection(state: UiState) = Section("Patrimonio total") {
     }
     LegendKey("Saldos ${formatMoney(liquid)}", liquidColor)
     LegendKey("Inversiones ${formatMoney(invested)}", investedColor)
+    NetWorthChart(state)
 }
 
 /** Summary for the home screen. */
@@ -169,6 +170,7 @@ fun InvestmentsScreen(state: UiState, prices: Prices, act: Act, onClose: () -> U
         } else {
             Summary(state.portfolio)
             Muted(prices.message ?: lastUpdate(state.assets, refreshing), Modifier.padding(top = 6.dp))
+            StaleValues(state)
         }
         if (state.unassigned.isNotEmpty()) {
             Section("Aportaciones sin asignar") {
@@ -188,6 +190,12 @@ fun InvestmentsScreen(state: UiState, prices: Prices, act: Act, onClose: () -> U
             }
         }
         Row(Modifier.padding(top = 10.dp)) { SecondaryButton("Añadir inversión") { adding = true } }
+        if (state.assets.isNotEmpty()) {
+            PerformanceCard(state)
+            AllocationSection(state, act)
+            IncomeAndSalesSection(state, act)
+            BenchmarkCard(state, act)
+        }
     }
     editing?.let { id -> state.assets.find { it.id == id } }?.let { AssetEditor(it, null, state, act) { editing = null } }
     if (adding) AssetEditor(null, null, state, act) { adding = false }

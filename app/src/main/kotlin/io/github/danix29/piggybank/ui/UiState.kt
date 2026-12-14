@@ -21,12 +21,14 @@ import io.github.danix29.piggybank.core.upcomingInMonth
 import io.github.danix29.piggybank.data.AccountEntity
 import io.github.danix29.piggybank.data.AdvancedRuleEntity
 import io.github.danix29.piggybank.data.AssetEntity
+import io.github.danix29.piggybank.data.AssetEventEntity
 import io.github.danix29.piggybank.data.BudgetEntity
 import io.github.danix29.piggybank.data.CustomCategoryEntity
 import io.github.danix29.piggybank.data.DebtEntity
 import io.github.danix29.piggybank.data.DismissedSuggestionEntity
 import io.github.danix29.piggybank.data.GoalEntity
 import io.github.danix29.piggybank.data.MovementEntity
+import io.github.danix29.piggybank.data.NetWorthPointEntity
 import io.github.danix29.piggybank.data.NoticeEntity
 import io.github.danix29.piggybank.data.OwedEntity
 import io.github.danix29.piggybank.data.PiggyDao
@@ -68,6 +70,8 @@ data class UiState(
     val advancedRules: List<AdvancedRuleEntity> = emptyList(),
     val shopNames: Map<String, String> = emptyMap(),
     val appSettings: Map<String, String> = emptyMap(),
+    val netWorthPoints: List<NetWorthPointEntity> = emptyList(),
+    val assetEvents: List<AssetEventEntity> = emptyList(),
     val goals: List<GoalEntity> = emptyList(),
     val wishes: List<WishEntity> = emptyList(),
     val debts: List<DebtEntity> = emptyList(),
@@ -157,6 +161,7 @@ private class Planned(
     val budgets: Map<Category, Long>, val recurring: List<RecurringEntity>, val dismissed: List<DismissedSuggestionEntity>,
     val customs: List<CustomCategoryEntity>, val advanced: List<AdvancedRuleEntity>, val shopNames: Map<String, String>, val settings: Map<String, String>,
     val goals: List<GoalEntity>, val wishes: List<WishEntity>, val debts: List<DebtEntity>, val owed: List<OwedEntity>, val trips: List<TripEntity>,
+    val netWorth: List<NetWorthPointEntity>, val events: List<AssetEventEntity>,
 )
 
 /** Repeats the last result while it receives the very same objects. */
@@ -195,6 +200,7 @@ fun observeUi(
             dao.observeShopNames().distinctUntilChanged(), dao.observeSettings().distinctUntilChanged(),
             dao.observeGoals().distinctUntilChanged(), dao.observeWishes().distinctUntilChanged(), dao.observeDebts().distinctUntilChanged(),
             dao.observeOwed().distinctUntilChanged(), dao.observeTrips().distinctUntilChanged(),
+            dao.observeNetWorth().distinctUntilChanged(), dao.observeAssetEvents().distinctUntilChanged(),
         ),
     ) { all ->
         @Suppress("UNCHECKED_CAST")
@@ -203,6 +209,7 @@ fun observeUi(
             all[3] as List<CustomCategoryEntity>, all[4] as List<AdvancedRuleEntity>, (all[5] as List<ShopNameEntity>).associate { it.merchantKey to it.display },
             (all[6] as List<SettingEntity>).associate { it.key to it.value },
             all[7] as List<GoalEntity>, all[8] as List<WishEntity>, all[9] as List<DebtEntity>, all[10] as List<OwedEntity>, all[11] as List<TripEntity>,
+            all[12] as List<NetWorthPointEntity>, all[13] as List<AssetEventEntity>,
         )
     }
 
@@ -218,7 +225,7 @@ fun observeUi(
                 movements = l.movements, sources = l.sources, accounts = l.accounts, balances = balances,
                 budgets = p.budgets, recurring = p.recurring, unread = unread, zone = zone, listening = sources, assets = assets, splits = l.splits, tags = l.tags,
                 customCategories = p.customs, advancedRules = p.advanced, shopNames = p.shopNames, appSettings = p.settings,
-                goals = p.goals, wishes = p.wishes, debts = p.debts, owed = p.owed, trips = p.trips,
+                netWorthPoints = p.netWorth, assetEvents = p.events, goals = p.goals, wishes = p.wishes, debts = p.debts, owed = p.owed, trips = p.trips,
                 shortfalls = shortfalls(balances, p.recurring.map { it.toCore() }, today, daysAhead),
                 suggestions = suggestionMemo.of(l.movements, p.recurring, p.dismissed) { suggestions(l.movements, p, today, zone) },
             )
