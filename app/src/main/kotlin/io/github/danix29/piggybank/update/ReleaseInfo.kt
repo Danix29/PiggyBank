@@ -11,6 +11,18 @@ import java.security.MessageDigest
 const val REPOSITORY = "https://github.com/Danix29/PiggyBank"
 const val RELEASE_INFO_URL = "$REPOSITORY/releases/latest/download/piggybank.json"
 
+/** Where an update may come from, also after redirects: GitHub and the servers it hands its files to. */
+fun isTrustedUpdateHost(host: String): Boolean = host == "github.com" || host == "api.github.com" || host.endsWith(".githubusercontent.com")
+
+const val RELEASE_LIST_URL = "https://api.github.com/repos/Danix29/PiggyBank/releases?per_page=5"
+
+@Serializable
+private data class ListedRelease(@kotlinx.serialization.SerialName("tag_name") val tag: String, val draft: Boolean = false)
+
+/** The newest published release, tests included. Null unless its tag looks like one of ours. */
+fun newestTag(listing: String): String? = runCatching { Json { ignoreUnknownKeys = true }.decodeFromString<List<ListedRelease>>(listing) }
+    .getOrNull()?.firstOrNull { !it.draft }?.tag?.takeIf { Regex("""v\d+\.\d+\.\d+""").matches(it) }
+
 @Serializable
 data class ReleaseInfo(val versionCode: Int, val versionName: String, val sha256: String) {
     /** Built here, never read from the file, so the file cannot point anywhere else. */

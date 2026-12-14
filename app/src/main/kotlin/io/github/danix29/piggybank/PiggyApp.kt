@@ -38,7 +38,7 @@ open class PiggyApp : Application(), Configuration.Provider {
     val quotes by lazyQuotes
     val portfolio by lazy { PortfolioRefresher(database.dao(), ledger, quotes) }
     val importFile get() = File(getExternalFilesDir(null), ImportFile.NAME)
-    val updater by lazy { Updater(this, scope) }
+    val updater by lazy { Updater(this, scope, beta = { settings.preferences.value.beta }) }
 
     override fun onCreate() {
         super.onCreate()

@@ -4,4 +4,5 @@
     <string name="add_statement">Añadir extracto</string>
     <string name="add_movement">Añadir gasto</string>
     <string name="add_movement_long">Añadir gasto rápido</string>
+    <string name="whats_new">Las inversiones se agrupan por cartera y se pueden preparar en el PC.\nCanal de versiones de prueba, modo discreto y autobloqueo a tu medida.\nLa app abre menos la base de datos en segundo plano.</string>
 </resources>

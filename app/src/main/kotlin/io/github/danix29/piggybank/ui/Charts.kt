@@ -40,6 +40,7 @@ import java.time.format.TextStyle as MonthStyle
 
 /** Compact amount without cents for axes and calendar cells: 850, 1,2k, 15k. */
 fun compactEuros(minor: Long): String {
+    if (io.github.danix29.piggybank.Discreet.on) return "••"
     val euros = minor / 100.0
     val size = kotlin.math.abs(euros)
     return when {

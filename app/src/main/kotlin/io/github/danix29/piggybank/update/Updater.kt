@@ -46,7 +46,7 @@ private const val OPENING = 20_000L
 fun shouldInstallOnOpen(readyCode: Int, attemptedCode: Int, sinceOpened: Long): Boolean =
     readyCode != attemptedCode && sinceOpened in 0..OPENING
 
-class Updater(private val context: Context, private val scope: CoroutineScope) {
+class Updater(private val context: Context, private val scope: CoroutineScope, private val beta: () -> Boolean = { false }) {
     private val mutex = Mutex()
     private val mutable = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = mutable.asStateFlow()
@@ -95,7 +95,7 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
 
     private fun download() {
         mutable.value = UpdateState.Checking
-        val info = request(RELEASE_INFO_URL) { it.readLimited(MAX_INFO).decodeToString() }
+        val info = infoUrl()?.let { url -> request(url) { it.readLimited(MAX_INFO).decodeToString() } }
         val release = info?.let { parseRelease(it, BuildConfig.VERSION_CODE) }
         if (release == null) {
             mutable.value = UpdateState.UpToDate
@@ -121,6 +121,13 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
         mutable.value = UpdateState.Ready(release.versionName, release.versionCode)
     }
 
+    /** The test channel looks at the newest release, whatever its kind. The normal one only at the latest. */
+    private fun infoUrl(): String? {
+        if (!beta()) return RELEASE_INFO_URL
+        val tag = request(RELEASE_LIST_URL) { it.readLimited(MAX_LIST).decodeToString() }?.let(::newestTag) ?: return RELEASE_INFO_URL
+        return "$REPOSITORY/releases/download/$tag/piggybank.json"
+    }
+
     /** Returns null on 404 (no release published yet). */
     private fun <T> request(url: String, read: (InputStream) -> T): T? {
         val connection = URL(url).openConnection() as HttpURLConnection
@@ -128,7 +135,10 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
         connection.readTimeout = 30_000
         connection.useCaches = false
         try {
-            return when (val code = connection.responseCode) {
+            val code = connection.responseCode
+            // Redirects are followed by the system, so where the answer really comes from is checked at the end.
+            if (!isTrustedUpdateHost(connection.url.host)) throw IOException("untrusted host")
+            return when (code) {
                 HttpURLConnection.HTTP_OK -> connection.inputStream.use(read)
                 HttpURLConnection.HTTP_NOT_FOUND -> null
                 else -> throw IOException("status $code")
@@ -182,6 +192,7 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
     companion object {
         private const val APK = "update.apk"
         private const val MAX_INFO = 64L * 1024
+        private const val MAX_LIST = 256L * 1024
         private const val MAX_APK = 50L * 1024 * 1024
         private const val SESSION = "session"
 

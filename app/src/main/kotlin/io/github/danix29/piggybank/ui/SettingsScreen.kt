@@ -250,6 +250,9 @@ private fun UpdateSection() {
         SecondaryButton(if (update is UpdateState.Ready) "Instalar ahora" else "Buscar actualización", enabled = !busy) {
             updater.check(installNow = true)
         }
+        val settings = LocalContext.current.piggy.settings
+        val beta by remember { settings.preferences }.collectAsStateWithLifecycle()
+        Toggle("Versiones de prueba", "Recibe antes las versiones nuevas, que pueden fallar. Úsalo en un solo móvil.", beta.beta) { on -> settings.change { it.copy(beta = on) } }
     }
 }
 

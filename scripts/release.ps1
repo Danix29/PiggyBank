@@ -1,5 +1,5 @@
-# Tests, signs and publishes the version in version.properties. Usage: scripts\release.ps1 [-Notes "..."] [-DryRun]
-param([string]$Notes = 'Mejoras y correcciones.', [switch]$DryRun)
+# Tests, signs and publishes the version in version.properties. Usage: scripts\release.ps1 [-Notes "..."] [-DryRun] [-PreRelease]
+param([string]$Notes = 'Mejoras y correcciones.', [switch]$DryRun, [switch]$PreRelease)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
 function Assert-Ok([string]$What) { if ($LASTEXITCODE -ne 0) { throw "Fallo en: $What" } }
@@ -10,11 +10,7 @@ $tag = "v$($version.name)"
 if (git tag --list $tag) { throw "La versión $tag ya existe. Sube code y name en version.properties." }
 
 # Nothing private may be published: keys, data files, workbooks or tokens.
-$files = git ls-files
-$private = $files | Where-Object { $_ -match '\.(jks|keystore|xlsx?|csv|db|bak)$|(^|/)private/|signing\.properties|local\.properties' }
-if ($private) { throw "Archivos privados en git: $($private -join ', ')" }
-$secrets = git grep -nIE 'gh[pousr]_[A-Za-z0-9]{30,}|github_pat_|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|storePassword=[0-9a-f]{10,}|[A-Za-z0-9._%+-]+@gmail\.com|ES[0-9]{22}' -- . ':!scripts/release.ps1'
-if ($secrets) { throw "Posibles datos privados:`n$($secrets -join "`n")" }
+& "$PSScriptRoot\privacy-check.ps1"
 
 & .\gradlew.bat :core:test :app:testDebugUnitTest :app:assembleRelease -q
 Assert-Ok 'tests o compilación'
@@ -35,9 +31,10 @@ if ($DryRun) { Write-Output "Preparada $tag sin publicar: $out"; exit 0 }
 git push origin main
 Assert-Ok 'git push'
 # Draft first, so phones never see a release with a missing file.
-gh release create $tag "$out\piggybank.apk" "$out\piggybank.json" --draft --target main --title "PiggyBank $($version.name)" --notes $Notes
+gh release create $tag "$out\piggybank.apk" "$out\piggybank.json" --draft --target main $(if ($PreRelease) { '--prerelease' }) --title "PiggyBank $($version.name)" --notes $Notes
 Assert-Ok 'crear versión'
-gh release edit $tag --draft=false --latest
+# A test version never becomes the latest one: only phones with the test channel on will see it.
+if ($PreRelease) { gh release edit $tag --draft=false --prerelease } else { gh release edit $tag --draft=false --latest }
 Assert-Ok 'publicar versión'
 git fetch --tags --quiet
-Write-Output "Publicada $tag"
+Write-Output ("Publicada $tag" + $(if ($PreRelease) { " como versión de prueba. Para pasarla a estable: gh release edit $tag --prerelease=false --latest" }))
