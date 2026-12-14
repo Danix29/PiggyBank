@@ -1,0 +1,83 @@
+package io.github.danix29.piggybank
+
+import io.github.danix29.piggybank.core.Category
+import io.github.danix29.piggybank.core.Frequency
+import io.github.danix29.piggybank.core.Kind
+import io.github.danix29.piggybank.data.AccountEntity
+import io.github.danix29.piggybank.data.MovementEntity
+import io.github.danix29.piggybank.data.RecurringEntity
+import io.github.danix29.piggybank.ui.Direction
+import io.github.danix29.piggybank.ui.Filter
+import io.github.danix29.piggybank.ui.Period
+import io.github.danix29.piggybank.ui.UiState
+import io.github.danix29.piggybank.ui.filtered
+import io.github.danix29.piggybank.ui.noonOf
+import io.github.danix29.piggybank.ui.totalOf
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
+
+class FiltersTest {
+    private val zone = ZoneId.of("Europe/Madrid")
+    private val today = LocalDate.of(2026, 12, 13)
+
+    private fun movement(id: Long, minor: Long, date: LocalDate = today, category: Category = Category.FOOD, account: String = "b100", kind: Kind = Kind.OTHER) =
+        MovementEntity(id = id, uid = "$id", amountMinor = minor, concept = "Concepto $id", kind = kind, at = noonOf(date, zone), accountId = account, category = category)
+
+    private val state = UiState(
+        movements = listOf(
+            movement(1, -1_000), movement(2, 5_000, category = Category.SALARY), movement(3, -2_000, today.minusMonths(1), account = "santander"),
+            movement(4, 300, kind = Kind.CARD), movement(5, -700).copy(reviewOf = 1), movement(6, -900).copy(currency = "JPY"),
+            movement(7, -400, today.minusMonths(2), Category.TRAVEL).copy(note = "Con Ana"),
+        ),
+        accounts = listOf(AccountEntity("b100", "B100"), AccountEntity("santander", "Santander")), zone = zone,
+    )
+
+    private fun ids(filter: Filter) = state.filtered(filter, today).map { it.id }
+
+    @Test fun `each filter and all of them together`() {
+        assertEquals(7, ids(Filter()).size)
+        assertEquals(listOf(1L, 3, 4, 5, 6, 7), ids(Filter(direction = Direction.EXPENSES)))
+        assertEquals(listOf(2L), ids(Filter(direction = Direction.INCOME)))
+        assertEquals(listOf(5L, 6), ids(Filter(direction = Direction.REVIEW)))
+        assertEquals(listOf(3L), ids(Filter(accountId = "santander")))
+        assertEquals(listOf(3L), ids(Filter(period = Period.LAST_MONTH)))
+        assertEquals(listOf(7L), ids(Filter(category = Category.TRAVEL)))
+        assertEquals(listOf(7L), ids(Filter(query = " con ana ")))
+        assertEquals(listOf(1L, 4, 5, 6), ids(Filter(query = "concepto", direction = Direction.EXPENSES, accountId = "b100", category = Category.FOOD, period = Period.THIS_MONTH)))
+        assertTrue(ids(Filter(direction = Direction.INCOME, accountId = "santander")).isEmpty())
+    }
+
+    @Test fun `expenses add up to the same as the analysis`() {
+        val invested = state.copy(movements = state.movements + movement(8, -5_000, category = Category.INVESTMENT))
+        val month = Filter(direction = Direction.EXPENSES, period = Period.THIS_MONTH)
+        assertEquals(-invested.summary(java.time.YearMonth.from(today)).expense, totalOf(invested.filtered(month, today), month))
+        assertEquals(listOf(8L), invested.filtered(Filter(direction = Direction.EXPENSES, category = Category.INVESTMENT), today).map { it.id })
+    }
+
+    @Test fun `the total leaves out doubts and other currencies`() {
+        val expenses = Filter(direction = Direction.EXPENSES)
+        assertEquals(-3_100L, totalOf(state.filtered(expenses, today), expenses))
+        val review = Filter(direction = Direction.REVIEW)
+        assertEquals(-700L, totalOf(state.filtered(review, today), review))
+        assertFalse(Filter(query = "  ").isActive)
+        assertTrue(Filter(period = Period.THIS_MONTH).isActive)
+    }
+
+    @Test fun `forecast does not repeat the rent every day`() {
+        val day = LocalDate.of(2026, 12, 10)
+        val month = UiState(
+            movements = listOf(movement(1, -60_000, day.withDayOfMonth(1)).copy(recurringId = 9), movement(2, -10_000, day)),
+            recurring = listOf(
+                RecurringEntity(1, "Luz", 4_000, "b100", Category.OTHER, Frequency.MONTHLY, 20, day.withDayOfMonth(20).toEpochDay()),
+                RecurringEntity(2, "Fondo", 9_000, "b100", Category.INVESTMENT, Frequency.MONTHLY, 20, day.withDayOfMonth(20).toEpochDay()),
+            ),
+            zone = zone,
+        ).forecast(day)
+        assertEquals(4_000L, month.upcoming)
+        assertEquals(60_000L + 31_000 + 4_000, month.total)
+    }
+}

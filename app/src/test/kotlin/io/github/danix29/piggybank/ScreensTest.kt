@@ -6,6 +6,8 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -117,13 +119,17 @@ class ScreensTest {
     @Test fun `every tab opens`() {
         show(dark = true)
         compose.onNodeWithText("Historial").performClick()
+        compose.onNodeWithText("Gastos").performClick()
+        compose.onNodeWithText("Este mes").performClick()
         shoot("movements-dark")
         compose.onNodeWithText("Análisis").performClick()
         shoot("analysis-dark")
         compose.onNodeWithText("Ritmo de gasto").performScrollTo()
         compose.onNodeWithText("Dónde más gastas").performScrollTo()
         shoot("analysis-end-dark")
-        compose.onNodeWithText("Ingresos").performScrollTo().performClick()
+        compose.onNodeWithText("Ahorro neto").performScrollTo()
+        shoot("analysis-year-dark")
+        compose.onAllNodesWithText("Ingresos").onFirst().performScrollTo().performClick()
         compose.onNodeWithText("De dónde viene el dinero").performScrollTo()
         shoot("analysis-income-dark")
         compose.onNodeWithText("Plan").performClick()
