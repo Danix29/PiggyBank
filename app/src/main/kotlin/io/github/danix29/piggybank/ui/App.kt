@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.danix29.piggybank.Preferences
 import io.github.danix29.piggybank.R
@@ -58,6 +59,7 @@ fun Root(state: UiState, preferences: Preferences, request: Request? = null, onA
     val prices = rememberPrices(state.assets)
     val import = rememberStatementImport()
     val snackbar = remember { SnackbarHostState() }
+    var news by rememberSaveable { mutableStateOf(app.settings.isNewVersion(io.github.danix29.piggybank.BuildConfig.VERSION_CODE)) }
     LaunchedEffect(request) {
         when (request) {
             is Request.ReadStatement -> import.read(request.uri)
@@ -101,6 +103,7 @@ fun Root(state: UiState, preferences: Preferences, request: Request? = null, onA
             if (import.reading) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }
+    if (news) WhatsNewSheet { news = false }
     import.statement?.let { StatementSheet(it, state, onClose = import::discard, onImport = import::save) }
     state.movement(openId)?.let { MovementSheet(it, state, act, onClose = { openId = null }) }
     if (adding) MovementEditor(null, state, act, onClose = { adding = false })
@@ -125,4 +128,12 @@ fun LockScreen(onUnlock: () -> Unit) {
             Button(onClick = onUnlock) { Text("Desbloquear") }
         }
     }
+}
+
+/** Shown once after each update. The text travels inside the app, so it needs no connection. */
+@Composable
+fun WhatsNewSheet(onClose: () -> Unit) = Sheet(onClose) {
+    Text("Novedades de la ${io.github.danix29.piggybank.BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleLarge)
+    stringResource(io.github.danix29.piggybank.R.string.whats_new).split("\n").filter { it.isNotBlank() }.forEach { Text("· $it") }
+    Button(onClick = onClose) { Text("Entendido") }
 }

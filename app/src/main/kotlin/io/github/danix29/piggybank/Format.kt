@@ -1,5 +1,8 @@
 package io.github.danix29.piggybank
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -25,7 +28,14 @@ private fun moneyFormat(currency: String): MoneyFormat? = formats.get()!!.getOrP
     MoneyFormat(format, decimals)
 }
 
+/** Hides every amount on screen for the moments when somebody else may look. Read while drawing, so the screen follows it. */
+object Discreet {
+    var on by mutableStateOf(false)
+    const val MASK = "•••• €"
+}
+
 fun formatMoney(minor: Long, currency: String = "EUR"): String {
+    if (Discreet.on) return Discreet.MASK
     val money = moneyFormat(currency) ?: return "$minor $currency"
     return money.format.format(minor.toBigDecimal().movePointLeft(money.decimals))
 }
