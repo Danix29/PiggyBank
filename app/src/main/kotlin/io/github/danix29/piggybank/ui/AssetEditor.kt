@@ -84,7 +84,11 @@ fun AssetEditor(asset: AssetEntity?, group: Contributions?, state: UiState, act:
             }
         } else {
             val price = quote?.price ?: asset?.lastPrice?.takeIf { asset.symbol == symbol }
-            Line("Cotiza como $symbol", price?.let { "Último precio: ${formatPrice(it)}" } ?: "El precio llegará después de guardar.")
+            val currency = quote?.currency ?: asset?.quoteCurrency?.takeIf { asset.symbol == symbol }
+            Line(
+                "Cotiza como $symbol",
+                price?.let { "Último precio: ${formatPrice(it)}" + (currency?.takeIf { c -> c != "EUR" }?.let { c -> " · cotiza en $c" } ?: "") } ?: "El precio llegará después de guardar.",
+            )
             TextButton(onClick = { symbol = null; quote = null }) { Text("Cambiar o quitar la cotización") }
         }
         OutlinedTextField(name, { name = it.take(MAX_NAME) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Nombre") })
@@ -125,6 +129,7 @@ fun AssetEditor(asset: AssetEntity?, group: Contributions?, state: UiState, act:
             ) { Text("Guardar") }
             TextButton(onClick = onClose) { Text("Cancelar") }
         }
+        if (asset != null) AssetActions(asset, state, act)
         if (asset != null) {
             if (deleting) Muted("Sus movimientos se conservan en el historial.")
             TextButton(onClick = { if (deleting) { act { deleteAsset(asset.id) }; onClose() } else deleting = true }) {
@@ -172,7 +177,7 @@ private fun AssetSearch(initial: String, optional: Boolean, onFound: (Found, Quo
         found.forEach { item ->
             Line(
                 item.name, listOf(item.type.label, item.symbol, item.market).filter { it.isNotEmpty() }.joinToString(" · "),
-                onClick = { if (!busy) ask { onFound(item, attempt { client.quote(item.symbol) }, query) } },
+                onClick = { if (!busy) ask { onFound(item, attempt { client.quote(item.symbol, findIsin(query)) }, query) } },
             )
         }
     }

@@ -166,6 +166,7 @@ fun RecurringEditor(original: RecurringEntity, state: UiState, act: Act, onClose
     var date by rememberSaveable { mutableStateOf(LocalDate.ofEpochDay(original.nextDueDay).format(typedDate)) }
     var income by rememberSaveable { mutableStateOf(original.income) }
     var paused by rememberSaveable { mutableStateOf(original.paused) }
+    var asset by rememberSaveable { mutableStateOf(original.assetId) }
     var end by rememberSaveable { mutableStateOf(original.endDay?.let { LocalDate.ofEpochDay(it).format(typedDate) }.orEmpty()) }
     val minor = parseTypedAmount(amount)?.takeIf { it > 0 }
     val day = parseTypedDate(date)
@@ -185,6 +186,10 @@ fun RecurringEditor(original: RecurringEntity, state: UiState, act: Act, onClose
             end, { end = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Último cobro (opcional)") }, placeholder = { Text("día/mes/año") },
             isError = end.isNotBlank() && endDay == null,
         )
+        if (state.assets.isNotEmpty() && !income) {
+            Muted("¿Es una aportación a una inversión?")
+            Choices(state.assets, state.assets.find { it.id == asset }, { it.name }) { asset = if (asset == it.id) null else it.id }
+        }
         if (original.id != 0L) Toggle("En pausa", "No cuenta para las alertas ni se reconoce su cobro hasta que la reactives.", paused) { paused = it }
         Choices(groupAccounts(state.shownAccounts, state.balances).flatMap { it.accounts }, state.accounts.find { it.id == account }, { it.label }, icon = { BankDot(bankOf(it.id)) }) { account = it.id }
         Row {
@@ -195,7 +200,7 @@ fun RecurringEditor(original: RecurringEntity, state: UiState, act: Act, onClose
                     val anchor = if (day!!.toEpochDay() == original.nextDueDay) original.anchorDay else day.dayOfMonth
                     val saved = original.copy(
                         name = name.trim(), amountMinor = minor!!, accountId = account, frequency = frequency,
-                        anchorDay = anchor, nextDueDay = day.toEpochDay(), income = income, paused = paused, endDay = endDay?.toEpochDay(),
+                        anchorDay = anchor, nextDueDay = day.toEpochDay(), income = income, paused = paused, endDay = endDay?.toEpochDay(), assetId = asset.takeIf { !income },
                     )
                     act { saveRecurring(saved) }
                     onClose()

@@ -4,9 +4,9 @@
     <string name="add_statement">Añadir extracto</string>
     <string name="add_movement">Añadir gasto</string>
     <string name="add_movement_long">Añadir gasto rápido</string>
-    <string name="whats_new">Metas de ahorro con cuánto apartar al mes y un simulador.
-Fondo de emergencia en meses de gasto y lista de compras previstas.
-Deudas: enlaza cada pago y mira cuánto queda.
-Gastos compartidos: anota quién te debe y salda con el Bizum, que no cuenta como ingreso.
-Modo viaje: fechas, presupuesto y etiqueta automática.</string>
+    <string name="whats_new">Curva de patrimonio (3M, 6M, 1A, todo): un punto al día, solo al abrir la app.
+Rentabilidad anualizada con la fecha de cada aportación, dividendos e intereses.
+Reparto de la cartera con tu objetivo y cuánto mover para ajustarlo.
+Ventas con la ganancia estimada y traspasos entre fondos sin tributar.
+Comparación con el MSCI World o el S&P 500, aviso de valores sin actualizar y segunda fuente de cotizaciones.</string>
 </resources>

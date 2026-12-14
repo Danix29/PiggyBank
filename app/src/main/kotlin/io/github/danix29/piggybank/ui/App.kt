@@ -41,6 +41,7 @@ import io.github.danix29.piggybank.Request
 import io.github.danix29.piggybank.data.Ledger
 import io.github.danix29.piggybank.piggy
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 private enum class Tab(val label: String, @param:DrawableRes val icon: Int) {
     HOME("Inicio", R.drawable.ic_home),
@@ -93,6 +94,11 @@ fun Root(state: UiState, preferences: Preferences, request: Request? = null, onA
                 if (snackbar.showSnackbar(message, actionLabel = label, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) app.scope.launch { app.ledger.block() }
             }
         }
+    }
+    val loaded = state.accounts.isNotEmpty()
+    // One point a day, only when the app is opened: nothing runs in the background.
+    LaunchedEffect(loaded) {
+        if (loaded) act { recordNetWorth(LocalDate.now(state.zone).toEpochDay(), state.netWorth - state.portfolio.valueMinor, state.portfolio.valueMinor) }
     }
     CompositionLocalProvider(LocalUndoable provides remove, LocalOffer provides offer) {
     Scaffold(
