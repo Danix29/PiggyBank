@@ -41,7 +41,7 @@ class Alerts(private val context: Context, private val db: PiggyDatabase, privat
             accounts = if (recurring.isEmpty()) emptyList() else dao.accounts(),
             balances = if (recurring.isEmpty()) emptyMap() else dao.currentBalances(),
             spent = if (budgets.isEmpty()) emptyMap() else dao.monthSpending(YearMonth.from(today), ZoneId.systemDefault()),
-            budgets, recurring, today, settings.preferences.value.alertDays,
+            budgets, recurring, today, settings.preferences.value.alertDays, showAmounts = !settings.preferences.value.hideAmountsInAlerts,
         ).forEach { alert ->
             val isNew = dao.addSentAlert(SentAlertEntity(alert.key, System.currentTimeMillis())) != -1L
             if (isNew) show(MONEY, alert.key, alert.title, alert.text)

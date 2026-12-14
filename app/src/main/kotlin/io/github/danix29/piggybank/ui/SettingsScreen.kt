@@ -68,7 +68,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-private fun Context.open(intent: Intent) = runCatching { startActivity(intent) }
+internal fun Context.open(intent: Intent) = runCatching { startActivity(intent) }
 
 /** Shown until the app can work on its own; each step disappears once it is done. */
 @Composable
@@ -111,18 +111,18 @@ fun SetupCard() {
     }
 }
 
-private fun Context.openListenerSettings() = open(
+internal fun Context.openListenerSettings() = open(
     Intent(SystemSettings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
         SystemSettings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, ComponentName(this, NoticeListener::class.java).flattenToString(),
     ),
 )
 
-private fun Context.openAppInfo() =
+internal fun Context.openAppInfo() =
     open(Intent(SystemSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
 
 /** Not distributed through Play, and a notification reader needs to stay alive. */
 @SuppressLint("BatteryLife")
-private fun Context.openBatterySettings() =
+internal fun Context.openBatterySettings() =
     open(Intent(SystemSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", packageName, null)))
 
 @Composable
@@ -131,6 +131,7 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
     var account by remember { mutableStateOf<AccountEntity?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var showUnread by rememberSaveable { mutableStateOf(false) }
+    var wiping by rememberSaveable { mutableStateOf(false) }
     var showStatus by rememberSaveable { mutableStateOf(false) }
     var showRules by rememberSaveable { mutableStateOf(false) }
 
@@ -174,6 +175,16 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
             Toggle("Bloqueo con huella", "También oculta la app en recientes y capturas.", preferences.lock) { on ->
                 settings.change { it.copy(lock = on) }
             }
+            if (preferences.lock) {
+                Muted("Volver a pedirla tras estar fuera", Modifier.padding(top = 8.dp, bottom = 4.dp))
+                Choices(
+                    Preferences.LOCK_CHOICES, preferences.lockAfterSec,
+                    { when (it) { 0 -> "Al instante"; 30 -> "30 s"; 60 -> "1 min"; 300 -> "5 min"; else -> "Nunca" } },
+                ) { value -> settings.change { it.copy(lockAfterSec = value) } }
+            }
+            Toggle("Alertas sin importes", "Las notificaciones no dicen cuánto: solo que hay algo que mirar.", preferences.hideAmountsInAlerts) { on ->
+                settings.change { it.copy(hideAmountsInAlerts = on) }
+            }
         }
         Section("Reglas y comercios") {
             Line("Lo que he aprendido", "Categorías de cada comercio y nombres unidos", onClick = { showRules = true })
@@ -187,7 +198,10 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
         }
         SyncSection()
         BackupSection()
-        Section("Estado de la app") { Line("Permisos, datos y limpieza", onClick = { showStatus = true }) }
+        Section("Estado de la app") {
+            Line("Permisos, datos y limpieza", onClick = { showStatus = true })
+            Line("Borrar todos los datos", "Deja la app como recién instalada", onClick = { wiping = true })
+        }
         UpdateSection()
         Text(
             BuildConfig.VERSION_NAME, Modifier.align(Alignment.End).padding(top = 32.dp),
@@ -197,6 +211,7 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
 
     account?.let { AccountEditor(it, state, act) { account = null } }
     if (adding) AccountEditor(null, state, act) { adding = false }
+    if (wiping) WipeSheet { wiping = false }
     if (showStatus) StatusSheet { showStatus = false }
     if (showRules) RulesSheet(state, act) { showRules = false }
     if (showUnread) UnreadSheet(state, act) { showUnread = false }
@@ -292,16 +307,24 @@ fun ImportCard() {
     var replacesBridge by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
+    val confirm = LocalConfirm.current
     var resumed by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) { resumed++; onPauseOrDispose { } }
     LaunchedEffect(resumed) {
         withContext(Dispatchers.IO) {
             if (file != null || working || !app.importFile.exists()) return@withContext
+            if (ImportFile.isStale(app.importFile, System.currentTimeMillis())) {
+                app.importFile.delete()
+                message = "El archivo del PC llevaba más de un día en el móvil y se ha borrado. Prepáralo otra vez."
+                return@withContext
+            }
             val read = ImportFile.read(app.importFile)
             // Another sheet would receive every future movement, so replacing it is never silent.
             replacesBridge = read?.bridge != null && app.bridge.isPaired && app.bridge.load() != read.bridge
             invalid = read == null
-            message = if (invalid) "El archivo preparado en el PC no es válido." else null
+            // Invalid or not, it holds personal data: it does not stay around.
+            if (invalid) app.importFile.delete()
+            message = if (invalid) "El archivo preparado en el PC no es válido y se ha borrado." else null
             file = read
         }
     }
@@ -353,7 +376,11 @@ fun ImportCard() {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (ready != null) {
                     val label = if (working) "Importando…" else if (confirming) "Sí, cambiar la hoja" else "Importar"
-                    Button(enabled = !working, onClick = { if (replacesBridge && !confirming) confirming = true else import(ready) }) { Text(label) }
+                    Button(enabled = !working, onClick = {
+                        if (replacesBridge && !confirming) confirming = true
+                        else if (replacesBridge) confirm("Cambiar la hoja de Google") { import(ready) }
+                        else import(ready)
+                    }) { Text(label) }
                 }
                 if (ready != null || invalid) TextButton(enabled = !working, onClick = ::discard) { Text("Descartar") }
             }
@@ -421,3 +448,6 @@ private fun UnreadSheet(state: UiState, act: Act, onClose: () -> Unit) = Sheet(o
         }
     }
 }
+
+internal fun Context.openNotificationSettings() =
+    open(Intent(SystemSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(SystemSettings.EXTRA_APP_PACKAGE, packageName))

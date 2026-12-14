@@ -27,6 +27,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.danix29.piggybank.backup.Backup
+import io.github.danix29.piggybank.backup.Strength
 import io.github.danix29.piggybank.backup.UnreadableBackup
 import io.github.danix29.piggybank.piggy
 import io.github.danix29.piggybank.update.readLimited
@@ -40,6 +41,7 @@ import java.time.LocalDate
 @Composable
 fun BackupSection() {
     val app = LocalContext.current.piggy
+    val confirm = LocalConfirm.current
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     var working by remember { mutableStateOf(false) }
     var target by remember { mutableStateOf<Uri?>(null) }
@@ -93,11 +95,13 @@ fun BackupSection() {
     origin?.let { uri ->
         OpenPassword(onClose = { origin = null }) { password ->
             origin = null
-            run("Copia restaurada.") {
-                try {
-                    app.ledger.restore(Backup.open(app.read(uri), password))
-                } finally {
-                    password.fill(' ')
+            confirm("Restaurar copia") {
+                run("Copia restaurada.") {
+                    try {
+                        app.ledger.restore(Backup.open(app.read(uri), password))
+                    } finally {
+                        password.fill(' ')
+                    }
                 }
             }
         }
@@ -134,6 +138,11 @@ private fun NewPassword(onClose: () -> Unit, onReady: (CharArray) -> Unit) {
         Text("Contraseña de la copia", style = MaterialTheme.typography.titleLarge)
         Muted("Guárdala bien: nadie puede recuperarla.")
         PasswordField(first, "Contraseña", "Al menos ${Backup.MIN_PASSWORD} caracteres.".takeIf { first.isNotEmpty() && short }) { first = it }
+        if (first.isNotEmpty()) {
+            val strength = Backup.strength(first.toCharArray())
+            Bar(strength.share, if (strength == Strength.STRONG) LocalMoneyColors.current.income else if (strength == Strength.OK) MaterialTheme.colorScheme.primary else LocalMoneyColors.current.warning)
+            Muted(strength.label)
+        }
         PasswordField(second, "Repítela", "No coincide.".takeIf { second.isNotEmpty() && second != first }) { second = it }
         Row {
             Button(enabled = !short && first == second, onClick = { onReady(first.toCharArray()) }) { Text("Guardar copia") }

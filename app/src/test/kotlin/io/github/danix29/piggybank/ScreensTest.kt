@@ -8,6 +8,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -119,6 +120,15 @@ class ScreensTest {
         shoot("investments-end-dark")
         compose.onNodeWithText("Añadir inversión").performScrollTo().performClick()
         compose.onNodeWithText("Buscar por ISIN, ticker o nombre").assertExists()
+    }
+
+    @Test fun `the eye hides every amount`() {
+        show(dark = true)
+        compose.onNodeWithContentDescription("Ocultar importes").performClick()
+        compose.onNodeWithContentDescription("Mostrar importes").assertExists()
+        compose.onAllNodesWithText(Discreet.MASK).onFirst().assertExists()
+        compose.onNodeWithContentDescription("Mostrar importes").performClick()
+        compose.onNodeWithContentDescription("Ocultar importes").assertExists()
     }
 
     @Test fun `every tab opens`() {

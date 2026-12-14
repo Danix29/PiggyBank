@@ -78,6 +78,14 @@ open class PiggyApp : Application(), Configuration.Provider {
         if (first || hints.hasPendingOutbox) resumeSync()
     }
 
+    /** After this the app is as new, apart from its settings. The files of the user outside the app are not touched. */
+    suspend fun wipeAll() {
+        ledger.wipe()
+        bridge.clear()
+        importFile.delete()
+        Updater.deleteDownloads(this)
+    }
+
     /** Picks up what an earlier failure left behind, without disturbing a send already scheduled. */
     suspend fun resumeSync() = syncPending(ExistingWorkPolicy.KEEP)
 }

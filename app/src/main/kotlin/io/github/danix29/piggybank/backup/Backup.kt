@@ -82,6 +82,21 @@ object Backup {
 
     private const val MODE = "AES/GCM/NoPadding"
 
+    private val common = listOf("password", "contrasena", "contraseña", "12345678", "qwertyui", "abcdefgh", "piggybank", "11111111")
+
+    /** A hint, not a rule: length counts most, then variety, and the usual words and runs count for nothing. */
+    fun strength(password: CharArray): Strength {
+        val text = String(password)
+        val classes = listOf(text.any(Char::isLowerCase), text.any(Char::isUpperCase), text.any(Char::isDigit), text.any { !it.isLetterOrDigit() }).count { it }
+        val lower = text.lowercase()
+        val poor = text.toSet().size <= 3 || common.any { it in lower }
+        return when {
+            text.length < MIN_PASSWORD || poor -> Strength.WEAK
+            text.length >= 14 || (text.length >= 10 && classes >= 3) -> Strength.STRONG
+            else -> Strength.OK
+        }
+    }
+
     private fun key(password: CharArray, salt: ByteArray): SecretKey {
         val spec = PBEKeySpec(password, salt, ITERATIONS, 256)
         try {
@@ -90,4 +105,10 @@ object Backup {
             spec.clearPassword()
         }
     }
+}
+
+enum class Strength(val label: String, val share: Float) {
+    WEAK("Débil: alárgala o mezcla letras, números y símbolos.", 0.25f),
+    OK("Aceptable. Mejor si es más larga.", 0.6f),
+    STRONG("Fuerte.", 1f),
 }

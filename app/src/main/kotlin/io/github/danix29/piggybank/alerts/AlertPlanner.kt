@@ -27,6 +27,7 @@ fun planAlerts(
     recurring: List<RecurringEntity>,
     today: LocalDate,
     daysAhead: Int,
+    showAmounts: Boolean = true,
 ): List<Alert> {
     val names = recurring.associate { it.id to it.name }
     val labels = accounts.associate { it.id to it.label }
@@ -35,7 +36,7 @@ fun planAlerts(
         Alert(
             key = "shortfall:${it.recurringId}:${it.due}:${if (dueNow) "today" else "advance"}",
             title = "Saldo insuficiente para ${names[it.recurringId]}",
-            text = "Faltan ${formatMoney(it.missingMinor)} en ${labels[it.accountId]} " +
+            text = (if (showAmounts) "Faltan ${formatMoney(it.missingMinor)} en ${labels[it.accountId]} " else "No hay saldo suficiente en ${labels[it.accountId]} ") +
                 if (it.due == today) "para el cobro de hoy." else "para el cobro del ${it.due.short()}.",
         )
     }
@@ -47,7 +48,8 @@ fun planAlerts(
         Alert(
             key = "budget:${budget.category.name}:$month:$level",
             title = if (level == BudgetLevel.EXCEEDED) "Presupuesto superado" else "Presupuesto casi agotado",
-            text = "${budget.category.label}: ${formatMoney(used)} de ${formatMoney(budget.limitMinor)}.",
+            text = if (showAmounts) "${budget.category.label}: ${formatMoney(used)} de ${formatMoney(budget.limitMinor)}."
+            else "${budget.category.label}: ${if (level == BudgetLevel.EXCEEDED) "has pasado el límite" else "estás cerca del límite"}.",
         )
     }
     return missing + over

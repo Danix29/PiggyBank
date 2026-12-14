@@ -67,4 +67,18 @@ class AlertPlannerTest {
         val beforeSpring = LocalDate.of(2026, 3, 28).atTime(9, 0).atZone(zone)
         assertEquals(Duration.ofHours(23), Duration.ofMillis(millisUntilNextCheck(beforeSpring)))
     }
+
+    @Test fun `alerts can leave the amounts out`() {
+        val budget = listOf(BudgetEntity(Category.FOOD, 10_000))
+        val args = { show: Boolean ->
+            val both = plan(listOf(account), listOf(spent(12_000)), budget, listOf(gym))
+            both
+        }
+        val hidden = planAlerts(
+            listOf(account), balances(listOf(account), listOf(spent(12_000))), mapOf(Category.FOOD to 12_000L), budget, listOf(gym), today, 3, showAmounts = false,
+        )
+        assertEquals(2, hidden.size)
+        hidden.forEach { assertTrue(it.text, !Regex("\\d+,\\d{2}|€").containsMatchIn(it.text)) }
+        assertTrue(args(true).all { Regex("\\d+,\\d{2}").containsMatchIn(it.text) })
+    }
 }
