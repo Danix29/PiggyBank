@@ -1,5 +1,6 @@
 package io.github.danix29.piggybank
 
+import android.content.Intent
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -34,10 +35,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private const val LOCK_AFTER = 60_000L
+private const val ANSWERED = "answered"
 private const val AUTHENTICATORS = BIOMETRIC_STRONG or DEVICE_CREDENTIAL
 
 class MainActivity : ComponentActivity() {
     private var unlocked by mutableStateOf(false)
+    private var request by mutableStateOf<Request?>(null)
     private var leftAt = 0L
     private var openedAt by mutableLongStateOf(0L)
     private var prompting = false
@@ -47,6 +50,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState?.getBoolean(ANSWERED) != true) request = Request.of(intent)
         piggy.scope.launch { DailyCheckWorker.schedule(applicationContext) }
         // Before the first frame, so the list of recent apps never gets a picture of the content.
         if (piggy.settings.preferences.value.lock) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -76,10 +80,22 @@ class MainActivity : ComponentActivity() {
                 } else {
                     val flow = remember { observeUi(piggy.database.dao(), piggy.settings.preferences.map { it.sources }) }
                     val state by flow.collectAsStateWithLifecycle(initialValue = UiState())
-                    Root(state, preferences)
+                    Root(state, preferences, request, onAnswered = { request = null })
                 }
             }
         }
+    }
+
+    /** The app was already open. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        Request.of(intent)?.let { request = it }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(ANSWERED, request == null)
     }
 
     override fun onStart() {

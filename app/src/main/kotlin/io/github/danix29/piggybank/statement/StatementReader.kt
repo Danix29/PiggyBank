@@ -29,7 +29,8 @@ object StatementReader {
     fun read(context: Context, uri: Uri): Statement {
         val bytes = try {
             context.contentResolver.openInputStream(uri)?.use { it.readLimited(MAX_BYTES) } ?: throw IOException()
-        } catch (_: IOException) {
+        } catch (_: Exception) {
+            // Besides a missing file, the app that shared it may have withdrawn the permission or failed.
             throw UnreadableStatement("No se ha podido abrir el archivo, o pesa más de 10 MB.")
         }
         return read(context, bytes)
