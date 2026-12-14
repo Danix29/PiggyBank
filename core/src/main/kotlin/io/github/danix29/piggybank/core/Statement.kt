@@ -21,6 +21,8 @@ data class Statement(
 object StatementParser {
     private const val MAX_LINE = 400
     private const val MAX_ROWS = 10_000
+    private const val MAX_CELL = 4_000
+    private const val MAX_COLS = 64
     private val months = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 
     // ---------- CSV
@@ -77,17 +79,19 @@ object StatementParser {
         val cell = StringBuilder()
         var quoted = false
         var i = 0
-        fun endCell() { cells += cell.toString(); cell.clear() }
+        // A quote that never closes would swallow the rest of the file, so whatever does not fit is dropped.
+        fun add(c: Char) { if (cell.length < MAX_CELL) cell.append(c) }
+        fun endCell() { if (cells.size < MAX_COLS) cells += cell.toString(); cell.clear() }
         fun endRow() { endCell(); table += cells; cells = mutableListOf() }
         while (i < text.length && table.size <= MAX_ROWS) {
             val c = text[i]
             when {
-                quoted && c == '"' && text.getOrNull(i + 1) == '"' -> { cell.append('"'); i++ }
+                quoted && c == '"' && text.getOrNull(i + 1) == '"' -> { add('"'); i++ }
                 c == '"' && (quoted || cell.isBlank()) -> quoted = !quoted
-                quoted -> cell.append(c)
+                quoted -> add(c)
                 c == delimiter -> endCell()
                 c == '\n' -> endRow()
-                c != '\r' -> cell.append(c)
+                c != '\r' -> add(c)
             }
             i++
         }
@@ -101,10 +105,11 @@ object StatementParser {
     private const val MONEY = """[-−+]?\s?\d[\d.,]{0,14}[.,]\d{2}\s?-?\s?(?:€|EUR)?"""
     private val startsWithDate = Regex("^($DATE)\\s+(?:(?:$DATE)\\s+)?")
     private val endsWithMoney = Regex("($MONEY)$")
+    private val specialSpaces = Regex("[\u00a0\u202f\u2007]")
 
     fun fromLines(lines: List<String>): Statement? = statement(
         lines.asSequence().filter { it.length <= MAX_LINE }.mapNotNull { line ->
-            val text = line.replace(Regex("[\u00a0\u202f\u2007]"), " ").trim()
+            val text = line.replace(specialSpaces, " ").trim()
             val start = startsWithDate.find(text) ?: return@mapNotNull null
             val date = dateOf(start.groupValues[1]) ?: return@mapNotNull null
             var rest = text.substring(start.range.last + 1)
@@ -121,7 +126,7 @@ object StatementParser {
     // ---------- common
 
     private fun statement(read: List<StatementRow>, skipped: Int): Statement? {
-        val rows = read.filter { it.amountMinor != 0L || it.balanceMinor == null }.filter { it.amountMinor != 0L }
+        val rows = read.filter { it.amountMinor != 0L }
         if (rows.isEmpty()) return null
         if (rows.any { it.balanceMinor == null }) {
             val ordered = if (rows.first().date > rows.last().date) rows.reversed() else rows
@@ -150,10 +155,13 @@ object StatementParser {
         return StatementRow(date, clean(concept, kind, amount > 0).ifEmpty { clean(detail, kind, amount > 0) }, kind, amount, balance)
     }
 
+    private val transferWords = Regex("transferencia|traspaso|nomina")
+    private val cardWords = Regex("compra|pago movil|tpv|tarjeta|card_payment")
+
     private fun kindOf(text: String): Kind = when {
         "bizum" in text -> Kind.BIZUM
-        Regex("transferencia|traspaso|nomina").containsMatchIn(text) -> Kind.TRANSFER
-        Regex("compra|pago movil|tpv|tarjeta|card_payment").containsMatchIn(text) -> Kind.CARD
+        transferWords.containsMatchIn(text) -> Kind.TRANSFER
+        cardWords.containsMatchIn(text) -> Kind.CARD
         else -> Kind.OTHER
     }
 
@@ -163,9 +171,14 @@ object StatementParser {
     private val transfer = Regex("""^transferencia(?: inmediata)? (?:de|a favor de|a) (.+?)\s*(?:,?\s*concepto:?\s*(.*))?$""", RegexOption.IGNORE_CASE)
     private val debit = Regex("""^recibo (.+?)\s*(?:,?\s*(?:n[ºo°]? ?recibo|concepto:?|ref\.?|mandato).*)?$""", RegexOption.IGNORE_CASE)
 
+    private val blanks = Regex("""\s+""")
+
+    /** What is left at the end of some shops is the number of their terminal. */
+    private val terminal = Regex("""\s+\d{6,}$""")
+
     /** Leaves the name of the shop or person. Card and account numbers are removed first, whatever the layout. */
     private fun clean(raw: String, kind: Kind, received: Boolean): String {
-        val text = raw.replace(longNumber, " ").substringBefore('\\').replace(Regex("""\s+"""), " ").trim().trim(',', ' ')
+        val text = raw.replace(longNumber, " ").substringBefore('\\').replace(blanks, " ").trim().trim(',', ' ')
         fun reason(value: String) = value.trim(' ', '.', ',').let { if (it.isEmpty()) "" else " - $it" }
         val named = when (kind) {
             Kind.BIZUM -> bizum.find(text)?.let { "Bizum ${if (received) "de" else "a"} ${it.groupValues[2].trim(' ', ',')}${reason(it.groupValues[3])}" }
@@ -173,14 +186,17 @@ object StatementParser {
             Kind.CARD -> purchase.find(text)?.groupValues?.get(1)
             Kind.OTHER -> debit.find(text)?.groupValues?.get(1)
         }
-        // What is left at the end of some shops is the number of their terminal.
-        return (named ?: text).replace(Regex("""\s+\d{6,}$"""), "").trim(' ', ',').take(120)
+        return (named ?: text).replace(terminal, "").trim(' ', ',').take(120)
     }
 
+    private val isoDate = Regex("""^(\d{4})-(\d{2})-(\d{2})""")
+    private val numericDate = Regex("""^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})""")
+    private val writtenDate = Regex("""^(\d{1,2}) (\p{L}{3})\p{L}*\.? (\d{4})""")
+
     private fun dateOf(text: String): LocalDate? = runCatching {
-        Regex("""^(\d{4})-(\d{2})-(\d{2})""").find(text)?.let { (y, m, d) -> return LocalDate.of(y.toInt(), m.toInt(), d.toInt()) }
-        Regex("""^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})""").find(text)?.let { (d, m, y) -> return LocalDate.of(y.toInt().let { if (it < 100) 2000 + it else it }, m.toInt(), d.toInt()) }
-        Regex("""^(\d{1,2}) (\p{L}{3})\p{L}*\.? (\d{4})""").find(text)?.let { (d, m, y) -> LocalDate.of(y.toInt(), months.indexOf(m.folded()) + 1, d.toInt()) }
+        isoDate.find(text)?.let { (y, m, d) -> return LocalDate.of(y.toInt(), m.toInt(), d.toInt()) }
+        numericDate.find(text)?.let { (d, m, y) -> return LocalDate.of(y.toInt().let { if (it < 100) 2000 + it else it }, m.toInt(), d.toInt()) }
+        writtenDate.find(text)?.let { (d, m, y) -> LocalDate.of(y.toInt(), months.indexOf(m.folded()) + 1, d.toInt()) }
     }.getOrNull()
 
     private operator fun MatchResult.component1() = groupValues[1]
