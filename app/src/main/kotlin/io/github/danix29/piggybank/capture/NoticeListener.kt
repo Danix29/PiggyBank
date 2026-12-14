@@ -28,8 +28,11 @@ class NoticeListener : NotificationListenerService() {
 
     /** Runs for every notification of the phone, so it only looks at fields that are already unpacked. */
     private fun isWanted(sbn: StatusBarNotification): Boolean {
+        val known = sbn.packageName in PACKAGES
+        // Most notifications are somebody else's: a set lookup decides, and the settings are not even touched.
+        if (!known && !isSimulated(sbn)) return false
         if (sbn.notification.flags and (Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONGOING_EVENT) != 0) return false
-        val source = Source.fromPackage(sbn.packageName) ?: return isSimulated(sbn)
+        val source = Source.fromPackage(sbn.packageName) ?: return known.not()
         return source in piggy.settings.preferences.value.sources
     }
 
@@ -58,6 +61,20 @@ class NoticeListener : NotificationListenerService() {
 
     companion object {
         private const val SHELL = "com.android.shell"
+        private val PACKAGES: Set<String> = Source.entries.mapTo(HashSet()) { it.packageName }
+
+        /** The master switch: while it is off Android does not even start the reader. */
+        fun isEnabled(context: Context): Boolean =
+            context.packageManager.getComponentEnabledSetting(component(context)) != android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+
+        fun setEnabled(context: Context, on: Boolean) {
+            context.packageManager.setComponentEnabledSetting(
+                component(context),
+                if (on) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                android.content.pm.PackageManager.DONT_KILL_APP,
+            )
+            if (on) requestRebind(component(context))
+        }
         private const val DAY = 86_400_000L
         private const val MAX_TITLE = 300
         private const val MAX_TEXT = 1_000

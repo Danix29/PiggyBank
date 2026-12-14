@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.work.Configuration
 import androidx.work.ExistingWorkPolicy
 import io.github.danix29.piggybank.alerts.Alerts
+import io.github.danix29.piggybank.alerts.Debounce
 import io.github.danix29.piggybank.data.Ledger
 import io.github.danix29.piggybank.data.PiggyDatabase
 import io.github.danix29.piggybank.invest.PortfolioRefresher
@@ -22,6 +23,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 const val TAG = "PiggyBank"
+private const val ALERT_DELAY = 2_000L
 
 open class PiggyApp : Application(), Configuration.Provider {
     /** Failures are logged by type only: messages could contain bank data. */
@@ -30,10 +32,11 @@ open class PiggyApp : Application(), Configuration.Provider {
 
     val settings by lazy { Settings(this) }
     val database by lazy { PiggyDatabase.open(this) }
-    val alerts by lazy { Alerts(this, database, settings) }
+    val alerts by lazy { Alerts(this, database, settings, hints) }
+    private val alertCheck by lazy { Debounce(scope, ALERT_DELAY) { alerts.check() } }
     val bridge by lazy { BridgeStore(this) }
     val hints by lazy { WorkHints(this) }
-    val ledger by lazy { Ledger(database, hints = hints, onChange = { alerts.check(); syncPending() }) }
+    val ledger by lazy { Ledger(database, hints = hints, onChange = { alertCheck.trigger(); syncPending() }) }
     private val lazyQuotes = lazy { QuoteClient() }
     val quotes by lazyQuotes
     val portfolio by lazy { PortfolioRefresher(database.dao(), ledger, quotes) }

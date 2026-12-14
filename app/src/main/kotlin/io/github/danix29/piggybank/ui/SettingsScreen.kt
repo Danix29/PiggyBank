@@ -80,10 +80,11 @@ fun SetupCard() {
     val listening = remember(resumed) { NoticeListener.isAllowed(context) }
     val notifying = remember(resumed) { context.piggy.alerts.canNotify() }
     val unrestricted = remember(resumed) { context.isUnrestricted() }
-    if (listening && notifying && unrestricted) return
+    val reading = remember(resumed) { NoticeListener.isEnabled(context) }
+    if ((listening || !reading) && notifying && unrestricted) return
 
     Section("Para empezar") {
-        if (!listening) {
+        if (!listening && reading) {
             Panel(highlight = true) {
                 Text("Leer los avisos del banco", fontWeight = FontWeight.Medium)
                 Muted("Solo se leen las apps que elijas. Si Android lo bloquea, abre la información de la app, toca ⋮ y «Permitir ajustes restringidos».")
@@ -136,6 +137,12 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 8.dp)) {
         Section("Tema") { ThemeSlider(preferences.theme) { mode -> settings.change { it.copy(theme = mode) } } }
         Section("Apps que escucho") {
+            val context = LocalContext.current
+            var reading by remember { mutableStateOf(NoticeListener.isEnabled(context)) }
+            Toggle("Leer avisos del banco", "Apágalo si solo usas extractos o apuntas a mano: Android deja de arrancar el lector.", reading) { on ->
+                NoticeListener.setEnabled(context, on)
+                reading = on
+            }
             Source.entries.forEach { source ->
                 Toggle(source.label, null, source in preferences.sources) { on ->
                     settings.change { it.copy(sources = if (on) it.sources + source else it.sources - source) }

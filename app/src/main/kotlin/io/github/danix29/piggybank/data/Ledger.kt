@@ -518,10 +518,11 @@ class Ledger(
     }
 
     suspend fun setBudget(category: Category, limitMinor: Long?) = change {
+        hints?.hasPlans = true
         if (limitMinor == null || limitMinor <= 0) dao.deleteBudget(category) else dao.putBudget(BudgetEntity(category, limitMinor))
     }
 
-    suspend fun saveRecurring(recurring: RecurringEntity) = change { dao.putRecurring(recurring) }
+    suspend fun saveRecurring(recurring: RecurringEntity) = change { hints?.hasPlans = true; dao.putRecurring(recurring) }
 
     suspend fun deleteRecurring(id: Long) = change { dao.deleteRecurring(id) }
 

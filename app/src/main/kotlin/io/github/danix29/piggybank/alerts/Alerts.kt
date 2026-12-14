@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import io.github.danix29.piggybank.MainActivity
 import io.github.danix29.piggybank.R
 import io.github.danix29.piggybank.Settings
+import io.github.danix29.piggybank.WorkHints
 import io.github.danix29.piggybank.capture.NoticeListener
 import io.github.danix29.piggybank.data.PiggyDatabase
 import io.github.danix29.piggybank.data.SentAlertEntity
@@ -21,7 +22,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 
-class Alerts(private val context: Context, private val db: PiggyDatabase, private val settings: Settings) {
+class Alerts(private val context: Context, private val db: PiggyDatabase, private val settings: Settings, private val hints: WorkHints? = null) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     fun canNotify(): Boolean = manager.areNotificationsEnabled() &&
@@ -34,6 +35,7 @@ class Alerts(private val context: Context, private val db: PiggyDatabase, privat
         val dao = db.dao()
         val budgets = dao.budgets()
         val recurring = dao.recurring()
+        hints?.hasPlans = budgets.isNotEmpty() || recurring.isNotEmpty()
         if (budgets.isEmpty() && recurring.isEmpty()) return
         planAlerts(
             accounts = if (recurring.isEmpty()) emptyList() else dao.accounts(),
@@ -47,7 +49,7 @@ class Alerts(private val context: Context, private val db: PiggyDatabase, privat
     }
 
     fun warnIfNotListening() {
-        if (!NoticeListener.isAllowed(context) && canNotify()) {
+        if (NoticeListener.isEnabled(context) && !NoticeListener.isAllowed(context) && canNotify()) {
             show(SYSTEM, "listener", "PiggyBank no puede leer tus avisos", "Toca para volver a dar el permiso.")
         }
     }

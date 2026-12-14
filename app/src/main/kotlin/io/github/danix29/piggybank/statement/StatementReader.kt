@@ -45,6 +45,11 @@ object StatementReader {
         return statement ?: throw UnreadableStatement("No encuentro movimientos en este archivo.")
     }
 
+    /** Leftovers of a read that was cut off. The font tables of the library stay until Android closes the process. */
+    fun release(context: Context) {
+        context.cacheDir.listFiles { file -> file.name.startsWith(SCRATCH) }?.forEach { it.delete() }
+    }
+
     private fun ByteArray.startsWith(mark: String) = size >= mark.length && mark.indices.all { this[it] == mark[it].code.toByte() }
 
     /** What does not fit in [PDF_MEMORY] goes to a private temporary file, deleted when the document is closed. */
