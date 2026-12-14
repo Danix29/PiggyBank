@@ -116,6 +116,10 @@ fun MovementSheet(movement: MovementEntity, state: UiState, act: Act, onClose: (
         if (movement.transferId == null) {
             Choices(Category.entries, movement.category, { "${it.icon} ${it.label}" }) { act { setCategory(movement.id, it) } }
         }
+        if (movement.category == Category.INVESTMENT && state.assets.isNotEmpty()) {
+            Text("¿De qué inversión?", fontWeight = FontWeight.Medium)
+            Choices(state.assets, state.assets.find { it.id == movement.assetId }, { it.name }) { act { assignContributions(listOf(movement.id), it.id) } }
+        }
         Column {
             TextButton(onClick = { editing = true }) { Text("Editar") }
             if (movement.amountMinor < 0 && movement.accountId != null && movement.recurringId == null) {

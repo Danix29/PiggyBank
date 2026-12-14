@@ -31,7 +31,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 @Composable
-fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> Unit) {
+fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> Unit, onInvest: () -> Unit) {
     var back by rememberSaveable { mutableIntStateOf(0) }
     val month = YearMonth.now().minusMonths(back.toLong())
     val summary = remember(state, month) { state.summary(month) }
@@ -72,6 +72,10 @@ fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> U
                     )
                 }
             }
+        }
+        if (state.assets.isNotEmpty()) {
+            NetWorthSection(state)
+            InvestmentsSection(state, onInvest)
         }
         if (state.movements.isEmpty()) {
             Section("Movimientos") { Muted("Aquí aparecerá tu próximo pago en cuanto llegue el aviso del banco.") }

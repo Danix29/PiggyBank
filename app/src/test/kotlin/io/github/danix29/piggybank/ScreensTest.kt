@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import io.github.danix29.piggybank.core.AssetType
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Frequency
 import io.github.danix29.piggybank.core.Kind
@@ -17,6 +18,7 @@ import io.github.danix29.piggybank.core.Reason
 import io.github.danix29.piggybank.core.Shortfall
 import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.data.AccountEntity
+import io.github.danix29.piggybank.data.AssetEntity
 import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.data.RecurringEntity
 import io.github.danix29.piggybank.ui.PiggyTheme
@@ -57,6 +59,7 @@ class ScreensTest {
             movement(1, -2_340, "Supermercado Ejemplo", Category.GROCERIES),
             movement(2, 80_000, "Empresa Ejemplo", Category.TRANSFER, Kind.TRANSFER),
             movement(3, -1_250, "Café Ejemplo", Category.FOOD),
+            movement(5, -5_000, "Aportación periódica", Category.INVESTMENT, Kind.TRANSFER),
             movement(4, -1_250, "Hostelería Norte", Category.FOOD).copy(reviewOf = 3, reviewReason = Reason.DIFFERENT_MERCHANT),
         ),
         sources = mapOf(1L to setOf(Source.B100, Source.GOOGLE_WALLET), 3L to setOf(Source.GOOGLE_WALLET), 4L to setOf(Source.B100)),
@@ -67,6 +70,11 @@ class ScreensTest {
         balances = mapOf("b100" to 2_500, "b100_save" to 90_000, "santander" to 120_000, "myinvestor" to 2, "myinvestor_red" to 250_000, "cash" to 30_000, "loan" to 60_000),
         budgets = mapOf(Category.GROCERIES to 25_000, Category.FOOD to 1_000),
         recurring = listOf(RecurringEntity(1, "Gimnasio Ejemplo", 3_000, "b100", Category.OTHER, Frequency.MONTHLY, soon.dayOfMonth, soon.toEpochDay())),
+        assets = listOf(
+            AssetEntity(1, "Fondo Mundo Ejemplo", AssetType.FUND, "myinvestor", symbol = "F.F", units = 12.3456, unitsEstimated = true, investedMinor = 100_000, lastPrice = 92.5, dayChangePct = 0.42, priceAt = now - 900_000),
+            AssetEntity(2, "Moneda Ejemplo", AssetType.CRYPTO, "revolut", symbol = "C-EUR", units = 0.004512, unitsEstimated = false, investedMinor = 22_000, lastPrice = 44_280.0, dayChangePct = -1.3, priceAt = now - 900_000),
+            AssetEntity(3, "Plan Ejemplo", AssetType.PENSION, investedMinor = 80_000, manualValueMinor = 85_000),
+        ),
         shortfalls = listOf(Shortfall(1, "b100", soon, 500)),
     )
 
@@ -90,6 +98,20 @@ class ScreensTest {
         shoot("home-income-dark")
         assertEquals(0xFF000000.toInt(), home.getPixel(4, home.height / 2))
         assertEquals(0xFF000000.toInt(), home.getPixel(4, home.height - 4))
+    }
+
+    @Test fun `investments are followed from the home screen`() {
+        show(dark = true)
+        compose.onNodeWithText("Patrimonio total").performScrollTo()
+        compose.onNodeWithText("1 aportación sin asignar").performScrollTo()
+        shoot("home-investments-dark")
+        compose.onNodeWithText("1 aportación sin asignar").performClick()
+        compose.onNodeWithText("Aportaciones sin asignar").assertExists()
+        shoot("investments-dark")
+        compose.onNodeWithText("Plan Ejemplo").performScrollTo()
+        shoot("investments-end-dark")
+        compose.onNodeWithText("Añadir inversión").performScrollTo().performClick()
+        compose.onNodeWithText("Buscar por ISIN, ticker o nombre").assertExists()
     }
 
     @Test fun `every tab opens`() {

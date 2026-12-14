@@ -4,14 +4,18 @@ import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.HistoryCharge
 import io.github.danix29.piggybank.core.Kind
 import io.github.danix29.piggybank.core.MonthSummary
+import io.github.danix29.piggybank.core.Portfolio
 import io.github.danix29.piggybank.core.Shortfall
 import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.core.Suggestion
 import io.github.danix29.piggybank.core.merchantKey
+import io.github.danix29.piggybank.core.netWorth
+import io.github.danix29.piggybank.core.portfolioOf
 import io.github.danix29.piggybank.core.shortfalls
 import io.github.danix29.piggybank.core.suggest
 import io.github.danix29.piggybank.core.summarize
 import io.github.danix29.piggybank.data.AccountEntity
+import io.github.danix29.piggybank.data.AssetEntity
 import io.github.danix29.piggybank.data.DismissedSuggestionEntity
 import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.data.NoticeEntity
@@ -42,6 +46,7 @@ data class UiState(
     val unread: List<NoticeEntity> = emptyList(),
     val zone: ZoneId = ZoneId.systemDefault(),
     val listening: Set<Source> = Source.entries.toSet(),
+    val assets: List<AssetEntity> = emptyList(),
 ) {
     /** The ones worth showing. [accounts] keeps them all, because a hidden account still owns its name. */
     val shownAccounts: List<AccountEntity> = visibleAccounts(accounts, movements.mapNotNullTo(mutableSetOf()) { it.accountId }, listening)
@@ -51,6 +56,14 @@ data class UiState(
     private val accountLabels = accounts.associate { it.id to it.label }
     fun accountLabel(id: String?): String? = accountLabels[id]
     fun summary(month: YearMonth): MonthSummary = summarize(movements.map { it.line(zone) }, month)
+
+    val portfolio: Portfolio = portfolioOf(assets.map { it.holding })
+    val netWorth: Long = netWorth(balances, portfolio)
+
+    /** Contributions that still belong to no investment, together by shop and account. */
+    val unassigned: List<Contributions> = movements
+        .filter { it.category == Category.INVESTMENT && it.assetId == null && !it.pending && it.transferId == null }
+        .groupBy { it.accountId to merchantKey(it.concept) }.values.map { all -> Contributions(all.first().concept, all.first().accountId, all) }
 
     /** Same movements that [summary] counts on each side: a refund belongs to the expenses. */
     fun flow(month: YearMonth, income: Boolean): List<MovementEntity> = movements.filter {
@@ -62,6 +75,10 @@ data class UiState(
         flow(month, income).groupBy { merchantKey(it.concept) }.map { (key, all) ->
             Origin(if (key.isEmpty()) "Sin nombre" else all.first().concept, all.sumOf { if (income) it.amountMinor else -it.amountMinor }, all)
         }.sortedByDescending { it.total }
+}
+
+data class Contributions(val name: String, val accountId: String?, val movements: List<MovementEntity>) {
+    val total: Long get() = movements.sumOf { it.contributedMinor }
 }
 
 data class Origin(val name: String, val total: Long, val movements: List<MovementEntity>)
@@ -101,12 +118,14 @@ fun observeUi(
     val balanceMemo = Memo<Map<String, Long>>()
     val suggestionMemo = Memo<List<Suggestion>>()
     emitAll(
-        combine(ledger, plan, dao.observeUnread().distinctUntilChanged(), listening.distinctUntilChanged()) { l, p, unread, sources ->
+        combine(
+            ledger, plan, dao.observeUnread().distinctUntilChanged(), listening.distinctUntilChanged(), dao.observeAssets().distinctUntilChanged(),
+        ) { l, p, unread, sources, assets ->
             val today = LocalDate.now(zone)
             val balances = balanceMemo.of(l.accounts, l.movements) { balances(l.accounts, l.movements) }
             UiState(
                 movements = l.movements, sources = l.sources, accounts = l.accounts, balances = balances,
-                budgets = p.budgets, recurring = p.recurring, unread = unread, zone = zone, listening = sources,
+                budgets = p.budgets, recurring = p.recurring, unread = unread, zone = zone, listening = sources, assets = assets,
                 shortfalls = shortfalls(balances, p.recurring.map { it.toCore() }, today, daysAhead),
                 suggestions = suggestionMemo.of(l.movements, p.recurring, p.dismissed) { suggestions(l.movements, p, today, zone) },
             )

@@ -57,6 +57,7 @@ import io.github.danix29.piggybank.capture.NoticeListener
 import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.data.AccountEntity
 import io.github.danix29.piggybank.data.NoticeStatus
+import io.github.danix29.piggybank.formatMoney
 import io.github.danix29.piggybank.parseTypedAmount
 import io.github.danix29.piggybank.piggy
 import io.github.danix29.piggybank.sync.ImportFile
@@ -127,7 +128,7 @@ private fun Context.openBatterySettings() =
     open(Intent(SystemSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", packageName, null)))
 
 @Composable
-fun SettingsScreen(state: UiState, preferences: Preferences, act: Act) {
+fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, onInvest: () -> Unit) {
     val settings = LocalContext.current.piggy.settings
     var account by remember { mutableStateOf<AccountEntity?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -145,6 +146,13 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act) {
         Section("Cuentas y saldos") {
             AccountGroups(groupAccounts(state.shownAccounts, state.balances), state.balances, missing = "Poner saldo") { account = it }
             SecondaryButton("Añadir cuenta") { adding = true }
+        }
+        Section("Inversiones") {
+            val count = state.assets.size
+            Line(
+                if (count == 0) "Sigue tus fondos, acciones y planes" else if (count == 1) "1 inversión" else "$count inversiones",
+                "Cotizaciones públicas, solo con la app abierta", if (count == 0) "Añadir" else formatMoney(state.portfolio.valueMinor), onClick = onInvest,
+            )
         }
         StatementSection(state)
         Section("Alertas de saldo") {
