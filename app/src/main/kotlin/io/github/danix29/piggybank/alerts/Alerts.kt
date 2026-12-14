@@ -13,6 +13,7 @@ import io.github.danix29.piggybank.R
 import io.github.danix29.piggybank.Settings
 import io.github.danix29.piggybank.WorkHints
 import io.github.danix29.piggybank.capture.NoticeListener
+import io.github.danix29.piggybank.core.BudgetSettings
 import io.github.danix29.piggybank.data.PiggyDatabase
 import io.github.danix29.piggybank.data.SentAlertEntity
 import io.github.danix29.piggybank.data.currentBalances
@@ -35,13 +36,18 @@ class Alerts(private val context: Context, private val db: PiggyDatabase, privat
         val dao = db.dao()
         val budgets = dao.budgets()
         val recurring = dao.recurring()
-        hints?.hasPlans = budgets.isNotEmpty() || recurring.isNotEmpty()
-        if (budgets.isEmpty() && recurring.isEmpty()) return
+        val accounts = dao.accounts()
+        val options = BudgetSettings.of(dao.settings().associate { it.key to it.value })
+        val plans = budgets.isNotEmpty() || recurring.isNotEmpty() || options.totalMinor != null || accounts.any { it.minBalanceMinor != null }
+        hints?.hasPlans = plans
+        if (!plans) return
+        val zone = ZoneId.systemDefault()
+        val month = YearMonth.from(today)
         planAlerts(
-            accounts = if (recurring.isEmpty()) emptyList() else dao.accounts(),
-            balances = if (recurring.isEmpty()) emptyMap() else dao.currentBalances(),
-            spent = if (budgets.isEmpty()) emptyMap() else dao.monthSpending(YearMonth.from(today), ZoneId.systemDefault()),
+            accounts = accounts, balances = dao.currentBalances(),
+            spent = if (budgets.isEmpty() && options.totalMinor == null) emptyMap() else dao.monthSpending(month, zone),
             budgets, recurring, today, settings.preferences.value.alertDays, showAmounts = !settings.preferences.value.hideAmountsInAlerts,
+            options = options, previousSpent = if (options.rollover && budgets.isNotEmpty()) dao.monthSpending(month.minusMonths(1), zone) else emptyMap(),
         ).forEach { alert ->
             val isNew = dao.addSentAlert(SentAlertEntity(alert.key, System.currentTimeMillis())) != -1L
             if (isNew) show(MONEY, alert.key, alert.title, alert.text)

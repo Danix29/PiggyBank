@@ -5,11 +5,15 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.danix29.piggybank.core.AssetType
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Source
+import io.github.danix29.piggybank.data.AdvancedRuleEntity
 import io.github.danix29.piggybank.data.AssetEntity
 import io.github.danix29.piggybank.data.AssetRuleEntity
+import io.github.danix29.piggybank.data.CustomCategoryEntity
 import io.github.danix29.piggybank.data.MovementTagEntity
 import io.github.danix29.piggybank.data.PiggyDatabase
 import io.github.danix29.piggybank.data.ReadingTemplateEntity
+import io.github.danix29.piggybank.data.SettingEntity
+import io.github.danix29.piggybank.data.ShopNameEntity
 import io.github.danix29.piggybank.data.SplitEntity
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -45,6 +49,26 @@ class MigrationTest {
             db.version = version
             db.fill()
         }
+    }
+
+    @Test fun `version 3 keeps its recurring payments and accounts and gains the own categories`() = runBlocking {
+        create("three.db", 3) {
+            execSQL("INSERT INTO account (id, label, openingMinor, openingAt) VALUES ('cash', 'Efectivo', 700, 5)")
+            execSQL("INSERT INTO recurring (id, name, amountMinor, accountId, category, frequency, anchorDay, nextDueDay) VALUES (4, 'Gimnasio', 3000, 'b100', 'OTHER', 'MONTHLY', 15, 20000)")
+            execSQL("INSERT INTO rule (merchantKey, category) VALUES ('tienda sol', 'FOOD')")
+        }
+        val db = PiggyDatabase.build(context, "three.db", 1, TimeUnit.MINUTES)
+        val dao = db.dao()
+        val payment = dao.recurring().single()
+        assertEquals(listOf("Gimnasio", 3_000L, false, null, false, null), listOf(payment.name, payment.amountMinor, payment.income, payment.endDay, payment.paused, payment.lastChargeMinor))
+        assertEquals(listOf(700L, null, null), dao.accounts().single { it.id == "cash" }.let { listOf(it.openingMinor, it.defaultCategory, it.minBalanceMinor) })
+        assertNull(dao.rules().single().customId)
+        val own = dao.addCustomCategory(CustomCategoryEntity(name = "Mascotas", icon = "🐶", parent = Category.OTHER))
+        dao.addAdvancedRule(AdvancedRuleEntity(accountId = "cash", category = Category.FOOD, customId = own))
+        dao.putShopName(ShopNameEntity("tienda sol", "Tienda"))
+        dao.putSetting(SettingEntity("budget.total", "100"))
+        assertEquals(listOf(1, 1, 1, 1), listOf(dao.customCategories().size, dao.advancedRules().size, dao.shopNames().size, dao.settings().size))
+        db.close()
     }
 
     @Test fun `version 2 gains the new tables and the accounts of the new banks`() = runBlocking {

@@ -76,11 +76,21 @@ object Backup {
         val assets = s.assets.map { it.id }.toSet()
         return unique(s.accounts.map { it.id }) && unique(s.movements.map { it.id }) && unique(s.movements.map { it.uid }) && unique(s.assets.map { it.id }) &&
             s.parts.all { it.movementId in movements } && s.movements.all { (it.assetId == null || it.assetId in assets) && it.uid.isNotBlank() && it.note.length <= MAX_NOTE } &&
-            s.assetRules.all { it.assetId in assets } && splitsAreSound(s) &&
+            s.assetRules.all { it.assetId in assets } && splitsAreSound(s) && ownCategoriesAreSound(s) &&
             s.tags.all { it.movementId in movements && normalizeTag(it.tag) == it.tag } && s.templates.all { it.pattern.length <= 800 && runCatching { Regex(it.pattern) }.isSuccess } &&
             s.recurring.all { it.amountMinor > 0 } &&
             s.assets.all { it.name.isNotBlank() && it.units.isFinite() && it.units >= 0 && (it.lastPrice == null || isPrice(it.lastPrice)) && it.dayChangePct?.isFinite() != false }
     }
+
+    /** Every own category that something points to exists, and its name is usable. */
+    private fun ownCategoriesAreSound(s: Snapshot): Boolean {
+        val ids = s.customCategories.map { it.id }.toSet()
+        return unique(s.customCategories.map { it.name.trim().lowercase() }) && s.customCategories.all { it.name.isNotBlank() && it.name.length <= 24 } &&
+            s.movements.all { it.subcategory == null || it.subcategory in ids } && s.rules.all { it.customId == null || it.customId in ids } &&
+            s.advancedRules.all { it.customId == null || it.customId in ids }
+    }
+
+    private fun <T> unique(values: List<T>) = values.toSet().size == values.size
 
     /** Every split belongs to a movement and its lines add up to the amount. */
     private fun splitsAreSound(s: Snapshot): Boolean {

@@ -27,3 +27,23 @@ fun proposeLimits(months: List<Map<Category, Long>>): Map<Category, Long> {
         ((raw / STEP).let { kotlin.math.ceil(it) } * STEP).toLong()
     }
 }
+
+/** Where the budget options live, by name, in the settings kept with the data. */
+object SettingKeys {
+    const val TOTAL_BUDGET = "budget.total"
+    const val ROLLOVER = "budget.rollover"
+    const val WARN_PERCENT = "budget.warn"
+}
+
+/** The options of the budgets. Anything missing or unreadable is the default. */
+data class BudgetSettings(val totalMinor: Long? = null, val rollover: Boolean = false, val warnPercent: Int = 80) {
+    companion object {
+        val WARN_CHOICES = listOf(70, 80, 90)
+
+        fun of(values: Map<String, String>) = BudgetSettings(
+            totalMinor = values[SettingKeys.TOTAL_BUDGET]?.toLongOrNull()?.takeIf { it > 0 },
+            rollover = values[SettingKeys.ROLLOVER] == "1",
+            warnPercent = values[SettingKeys.WARN_PERCENT]?.toIntOrNull()?.takeIf { it in WARN_CHOICES } ?: 80,
+        )
+    }
+}

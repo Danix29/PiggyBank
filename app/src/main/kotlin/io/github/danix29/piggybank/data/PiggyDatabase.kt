@@ -135,6 +135,36 @@ interface PiggyDao {
     suspend fun categoryTotals(from: Long, until: Long, internal: List<Category>): List<CategoryTotal>
 
     @Query("SELECT * FROM rule") suspend fun rules(): List<RuleEntity>
+    @Query("SELECT * FROM custom_category ORDER BY name COLLATE NOCASE") suspend fun customCategories(): List<CustomCategoryEntity>
+    @Query("SELECT * FROM custom_category ORDER BY name COLLATE NOCASE") fun observeCustomCategories(): Flow<List<CustomCategoryEntity>>
+    @Insert suspend fun addCustomCategory(category: CustomCategoryEntity): Long
+    @Update suspend fun updateCustomCategory(category: CustomCategoryEntity)
+    @Query("DELETE FROM custom_category WHERE id = :id") suspend fun deleteCustomCategory(id: Long)
+    @Query("DELETE FROM custom_category") suspend fun clearCustomCategories()
+    @Insert suspend fun restoreCustomCategories(all: List<CustomCategoryEntity>)
+    @Query("SELECT * FROM advanced_rule ORDER BY id") suspend fun advancedRules(): List<AdvancedRuleEntity>
+    @Query("SELECT * FROM advanced_rule ORDER BY id") fun observeAdvancedRules(): Flow<List<AdvancedRuleEntity>>
+    @Insert suspend fun addAdvancedRule(rule: AdvancedRuleEntity): Long
+    @Query("DELETE FROM advanced_rule WHERE id = :id") suspend fun deleteAdvancedRule(id: Long)
+    @Query("DELETE FROM advanced_rule") suspend fun clearAdvancedRules()
+    @Insert suspend fun restoreAdvancedRules(all: List<AdvancedRuleEntity>)
+    @Query("SELECT * FROM shop_name") suspend fun shopNames(): List<ShopNameEntity>
+    @Query("SELECT * FROM shop_name") fun observeShopNames(): Flow<List<ShopNameEntity>>
+    @Upsert suspend fun putShopName(name: ShopNameEntity)
+    @Query("DELETE FROM shop_name WHERE merchantKey = :key") suspend fun deleteShopName(key: String)
+    @Query("DELETE FROM shop_name") suspend fun clearShopNames()
+    @Insert suspend fun restoreShopNames(all: List<ShopNameEntity>)
+    @Query("SELECT * FROM app_setting") suspend fun settings(): List<SettingEntity>
+    @Query("SELECT * FROM app_setting") fun observeSettings(): Flow<List<SettingEntity>>
+    @Upsert suspend fun putSetting(setting: SettingEntity)
+    @Query("DELETE FROM app_setting WHERE `key` = :key") suspend fun deleteSetting(key: String)
+    @Query("DELETE FROM app_setting") suspend fun clearSettings()
+    @Insert suspend fun restoreSettings(all: List<SettingEntity>)
+    @Query("UPDATE rule SET customId = NULL WHERE customId = :id") suspend fun forgetCustomInRules(id: Long)
+    @Query("UPDATE advanced_rule SET customId = NULL WHERE customId = :id") suspend fun forgetCustomInAdvanced(id: Long)
+    @Query("UPDATE split SET category = :to WHERE category = :from") suspend fun moveSplits(from: Category, to: Category)
+    @Query("SELECT * FROM movement WHERE subcategory = :id") suspend fun movementsOfCustom(id: Long): List<MovementEntity>
+    @Query("SELECT * FROM movement WHERE category = :category") suspend fun movementsOfCategory(category: Category): List<MovementEntity>
     @Query("SELECT * FROM rule ORDER BY merchantKey") fun observeRules(): Flow<List<RuleEntity>>
     @Upsert suspend fun putRule(rule: RuleEntity)
     @Query("DELETE FROM rule WHERE merchantKey = :key") suspend fun deleteRule(key: String)
@@ -224,8 +254,9 @@ suspend fun PiggyDao.monthSpending(month: YearMonth, zone: ZoneId): Map<Category
         AliasEntity::class, BudgetEntity::class, RecurringEntity::class, DismissedSuggestionEntity::class,
         SentAlertEntity::class, OutboxEntity::class, AssetEntity::class, AssetRuleEntity::class,
         SplitEntity::class, MovementTagEntity::class, ReadingTemplateEntity::class,
+        CustomCategoryEntity::class, AdvancedRuleEntity::class, ShopNameEntity::class, SettingEntity::class,
     ],
-    version = 3,
+    version = 4,
 )
 abstract class PiggyDatabase : RoomDatabase() {
     abstract fun dao(): PiggyDao
@@ -282,12 +313,30 @@ abstract class PiggyDatabase : RoomDatabase() {
             }
         }
 
+        /** Own categories, hand-written rules, shop names, settings, and what recurring payments and accounts gained. */
+        val FROM_3_TO_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) = listOf(
+                "ALTER TABLE `movement` ADD COLUMN `subcategory` INTEGER",
+                "ALTER TABLE `rule` ADD COLUMN `customId` INTEGER",
+                "ALTER TABLE `account` ADD COLUMN `defaultCategory` TEXT",
+                "ALTER TABLE `account` ADD COLUMN `minBalanceMinor` INTEGER",
+                "ALTER TABLE `recurring` ADD COLUMN `income` INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE `recurring` ADD COLUMN `endDay` INTEGER",
+                "ALTER TABLE `recurring` ADD COLUMN `paused` INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE `recurring` ADD COLUMN `lastChargeMinor` INTEGER",
+                "CREATE TABLE IF NOT EXISTS `custom_category` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `icon` TEXT NOT NULL, `parent` TEXT NOT NULL, `color` INTEGER)",
+                "CREATE TABLE IF NOT EXISTS `advanced_rule` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `merchantKey` TEXT, `accountId` TEXT, `minMinor` INTEGER, `maxMinor` INTEGER, `category` TEXT NOT NULL, `customId` INTEGER)",
+                "CREATE TABLE IF NOT EXISTS `shop_name` (`merchantKey` TEXT NOT NULL, `display` TEXT NOT NULL, PRIMARY KEY(`merchantKey`))",
+                "CREATE TABLE IF NOT EXISTS `app_setting` (`key` TEXT NOT NULL, `value` TEXT NOT NULL, PRIMARY KEY(`key`))",
+            ).forEach(db::execSQL)
+        }
+
         fun open(context: Context): PiggyDatabase = build(context, "piggybank.db", 2, TimeUnit.MINUTES)
 
         /** SQLite frees its caches when nobody uses it and reopens by itself with the next notice. */
         @OptIn(ExperimentalRoomApi::class)
         fun build(context: Context, name: String, idle: Long, unit: TimeUnit): PiggyDatabase =
             Room.databaseBuilder(context, PiggyDatabase::class.java, name).addCallback(DefaultAccounts)
-                .addMigrations(FROM_1_TO_2, FROM_2_TO_3).setAutoCloseTimeout(idle, unit).build()
+                .addMigrations(FROM_1_TO_2, FROM_2_TO_3, FROM_3_TO_4).setAutoCloseTimeout(idle, unit).build()
     }
 }

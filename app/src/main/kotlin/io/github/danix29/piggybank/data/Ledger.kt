@@ -8,6 +8,7 @@ import io.github.danix29.piggybank.core.AssetRule
 import io.github.danix29.piggybank.core.AssetType
 import io.github.danix29.piggybank.core.Categorizer
 import io.github.danix29.piggybank.core.Category
+import io.github.danix29.piggybank.core.Chosen
 import io.github.danix29.piggybank.core.Deduplicator
 import io.github.danix29.piggybank.core.Entry
 import io.github.danix29.piggybank.core.Kind
@@ -64,6 +65,14 @@ data class AssetDraft(
     val unitsExact: Boolean = false,
     val manualValueMinor: Long? = null,
 )
+
+/** A category as the user picks it: one of the built-in ones, or one of their own. */
+sealed interface CategoryRef {
+    data class Builtin(val category: Category) : CategoryRef
+    data class Custom(val id: Long) : CategoryRef
+}
+
+const val MAX_CATEGORY_NAME = 24
 
 data class StatementResult(val added: Int, val known: Int)
 
@@ -207,18 +216,26 @@ class Ledger(
 
     private suspend fun aliases() = dao.aliases().map { Alias.of(it.first, it.second) }.toSet()
 
-    private suspend fun categorizer() = Categorizer(dao.rules().associate { it.merchantKey to it.category })
+    private suspend fun categorizer(): Categorizer {
+        val rules = dao.rules()
+        return Categorizer(
+            rules.associate { it.merchantKey to it.category }, dao.advancedRules().map { it.toCore() },
+            dao.accounts().mapNotNull { a -> a.defaultCategory?.let { a.id to it } }.toMap(), rules.mapNotNull { r -> r.customId?.let { r.merchantKey to it } }.toMap(),
+        )
+    }
 
-    private suspend fun create(parsed: Parsed, adjust: (MovementEntity) -> MovementEntity = { it }): Long = dao.addMovement(
-        adjust(
-            MovementEntity(
-                uid = UUID.randomUUID().toString(), amountMinor = parsed.amount.minor, currency = parsed.amount.currency,
-                concept = parsed.concept, kind = parsed.kind, at = parsed.at, accountId = parsed.accountId,
-                cardLast4 = parsed.cardLast4, category = categorizer().categorize(parsed.concept, parsed.kind),
-                needsCheck = !parsed.confident,
+    private suspend fun create(parsed: Parsed, adjust: (MovementEntity) -> MovementEntity = { it }): Long {
+        val chosen = categorizer().choose(parsed.concept, parsed.kind, parsed.amount.minor, parsed.accountId)
+        return dao.addMovement(
+            adjust(
+                MovementEntity(
+                    uid = UUID.randomUUID().toString(), amountMinor = parsed.amount.minor, currency = parsed.amount.currency,
+                    concept = parsed.concept, kind = parsed.kind, at = parsed.at, accountId = parsed.accountId,
+                    cardLast4 = parsed.cardLast4, category = chosen.category, subcategory = chosen.customId, needsCheck = !parsed.confident,
+                ),
             ),
-        ),
-    )
+        )
+    }
 
     private fun Parsed.toPart(movementId: Long, noticeId: Long) = PartEntity(
         movementId = movementId, noticeId = noticeId, source = source, amountMinor = amount.minor, currency = amount.currency,
@@ -238,11 +255,12 @@ class Ledger(
         }
         val concept = parts.firstOrNull { it.concept.isNotEmpty() }?.concept.orEmpty()
         val keepCategory = movement.categoryByUser || movement.transferId != null
+        val chosen = if (keepCategory) null else categorizer().choose(concept, main.kind, main.amountMinor, accountId)
         put(
             movement.copy(
                 amountMinor = main.amountMinor, currency = main.currency, concept = concept, kind = main.kind,
                 at = parts.minOf { it.at }, accountId = accountId, cardLast4 = last4,
-                category = if (keepCategory) movement.category else categorizer().categorize(concept, main.kind),
+                category = chosen?.category ?: movement.category, subcategory = if (chosen == null) movement.subcategory else chosen.customId,
                 needsCheck = parts.none { it.confident },
             ),
         )
@@ -269,7 +287,10 @@ class Ledger(
                 matchesCharge(it.toCore(), movement.concept, movement.amountMinor, movement.accountId, movement.date(zone))
             }
             if (payment != null) {
-                dao.putRecurring(payment.copy(nextDueDay = payment.toCore().following().toEpochDay()))
+                val next = payment.toCore().following().toEpochDay()
+                // After its last day a recurring payment is over. It stays in the list, paused, with its history.
+                val over = payment.endDay != null && next > payment.endDay
+                dao.putRecurring(payment.copy(nextDueDay = next, lastChargeMinor = abs(movement.amountMinor), paused = payment.paused || over))
                 movement = movement.copy(recurringId = payment.id)
                 put(movement)
             }
@@ -332,8 +353,8 @@ class Ledger(
     suspend fun unlinkTransfer(id: Long) = change {
         val first = dao.movement(id) ?: return@change
         listOfNotNull(first, first.transferId?.let { dao.movement(it) }).forEach {
-            val category = categorizer().categorize(it.concept, it.kind)
-            put(it.copy(transferId = null, category = category))
+            val chosen = categorizer().choose(it.concept, it.kind, it.amountMinor, it.accountId)
+            put(it.copy(transferId = null, category = chosen.category, subcategory = chosen.customId))
             settle(it.id)
         }
     }
@@ -346,11 +367,129 @@ class Ledger(
     suspend fun setCategory(id: Long, category: Category) = change {
         val movement = dao.movement(id) ?: return@change
         dao.deleteSplitsOf(id)
-        put(movement.copy(category = category, categoryByUser = true))
+        put(movement.copy(category = category, subcategory = null, categoryByUser = true))
         settle(id)
         val key = ruleKey(movement.concept, movement.kind)
         if (key.isNotEmpty()) dao.putRule(RuleEntity(key, category))
     }
+
+    /** One of the own categories of the user. The movement counts in its parent, and the shop is remembered. */
+    suspend fun setCustomCategory(id: Long, customId: Long) = change {
+        val movement = dao.movement(id) ?: return@change
+        val own = dao.customCategories().find { it.id == customId } ?: return@change
+        dao.deleteSplitsOf(id)
+        put(movement.copy(category = own.parent, subcategory = own.id, categoryByUser = true))
+        settle(id)
+        val key = ruleKey(movement.concept, movement.kind)
+        if (key.isNotEmpty()) dao.putRule(RuleEntity(key, own.parent, own.id))
+    }
+
+    /** Creates it without [id]. Returns the identity. The name has to be new, and the parent a category that counts. */
+    suspend fun saveCustomCategory(id: Long?, name: String, icon: String, parent: Category, color: Long?): Long = db.withTransaction {
+        val clean = name.trim()
+        require(clean.isNotEmpty() && clean.length <= MAX_CATEGORY_NAME) { "bad name" }
+        require(!parent.internal) { "bad parent" }
+        require(dao.customCategories().none { it.id != id && it.name.equals(clean, ignoreCase = true) } && Category.entries.none { it.label.equals(clean, ignoreCase = true) }) { "name taken" }
+        val own = CustomCategoryEntity(id ?: 0, clean, icon.trim().take(4).ifEmpty { "🏷️" }, parent, color)
+        if (id == null) return@withTransaction dao.addCustomCategory(own)
+        val old = dao.customCategories().find { it.id == id } ?: error("unknown category")
+        dao.updateCustomCategory(own)
+        // The movements follow the parent, which is what the statistics and the workbook know.
+        if (old.parent != parent) dao.movementsOfCustom(id).forEach { put(it.copy(category = parent)); settle(it.id) }
+        id
+    }.also { onChange() }
+
+    /** What was in it stays in its parent. */
+    suspend fun deleteCustomCategory(id: Long) = change {
+        dao.movementsOfCustom(id).forEach { put(it.copy(subcategory = null)); settle(it.id) }
+        dao.forgetCustomInRules(id)
+        dao.forgetCustomInAdvanced(id)
+        dao.deleteCustomCategory(id)
+    }
+
+    /**
+     * Moves everything of [from] into [into], and [from] is gone: its movements, rules, budgets, recurring payments and the
+     * own categories inside it. The categories that only move money between accounts cannot be merged. Returns how many movements moved.
+     */
+    suspend fun mergeCategories(from: CategoryRef, into: CategoryRef): Int {
+        require(from != into) { "same category" }
+        val moved = db.withTransaction {
+            val customs = dao.customCategories().associateBy { it.id }
+            fun parentOf(ref: CategoryRef) = when (ref) { is CategoryRef.Builtin -> ref.category; is CategoryRef.Custom -> (customs[ref.id] ?: error("unknown category")).parent }
+            val target = parentOf(into)
+            val targetCustom = (into as? CategoryRef.Custom)?.id
+            require(!parentOf(from).internal && !target.internal) { "internal category" }
+            val builtinToBuiltin = from is CategoryRef.Builtin && into is CategoryRef.Builtin
+            val victims = when (from) { is CategoryRef.Builtin -> dao.movementsOfCategory(from.category); is CategoryRef.Custom -> dao.movementsOfCustom(from.id) }
+            victims.forEach { put(it.copy(category = target, subcategory = if (builtinToBuiltin) it.subcategory else targetCustom, categoryByUser = true)); settle(it.id) }
+            dao.rules().filter { r -> if (from is CategoryRef.Builtin) r.category == from.category else r.customId == (from as CategoryRef.Custom).id }
+                .forEach { dao.putRule(RuleEntity(it.merchantKey, target, if (builtinToBuiltin) it.customId else targetCustom)) }
+            dao.advancedRules().filter { r -> if (from is CategoryRef.Builtin) r.category == from.category else r.customId == (from as CategoryRef.Custom).id }
+                .forEach { dao.deleteAdvancedRule(it.id); dao.addAdvancedRule(it.copy(id = 0, category = target, customId = if (builtinToBuiltin) it.customId else targetCustom)) }
+            if (from is CategoryRef.Builtin) {
+                dao.moveSplits(from.category, target)
+                dao.recurring().filter { it.category == from.category }.forEach { dao.putRecurring(it.copy(category = target)) }
+                dao.accounts().filter { it.defaultCategory == from.category }.forEach { dao.putAccount(it.copy(defaultCategory = target)) }
+                customs.values.filter { it.parent == from.category }.forEach { dao.updateCustomCategory(it.copy(parent = target)) }
+                // Both budgets are now one: their limits add up.
+                val budgets = dao.budgets().associate { it.category to it.limitMinor }
+                budgets[from.category]?.let { limit -> dao.deleteBudget(from.category); dao.putBudget(BudgetEntity(target, limit + (budgets[target] ?: 0))) }
+            } else {
+                dao.deleteCustomCategory((from as CategoryRef.Custom).id)
+            }
+            victims.size
+        }
+        onChange()
+        return moved
+    }
+
+    /** A rule that looks at more than the shop. With [older] the movements already there that it covers follow it. Returns how many. */
+    suspend fun addAdvancedRule(rule: AdvancedRuleEntity, older: Boolean): Int {
+        val core = rule.copy(id = 0).toCore()
+        require(core.specificity > 0 && (rule.minMinor ?: 0) <= (rule.maxMinor ?: Long.MAX_VALUE)) { "bad rule" }
+        val changed = db.withTransaction {
+            val id = dao.addAdvancedRule(rule.copy(id = 0))
+            val saved = rule.copy(id = id).toCore()
+            if (!older) return@withTransaction 0
+            dao.movements().filter { !it.categoryByUser && it.transferId == null && !it.category.internal && saved.matches(it.concept, it.kind, it.amountMinor, it.accountId) && (it.category != rule.category || it.subcategory != rule.customId) }
+                .onEach { put(it.copy(category = rule.category, subcategory = rule.customId)); settle(it.id) }.size
+        }
+        onChange()
+        return changed
+    }
+
+    suspend fun deleteAdvancedRule(id: Long) = dao.deleteAdvancedRule(id)
+
+    /** How a shop is shown everywhere. Without a name it goes back to what the bank says. */
+    suspend fun renameShop(concept: String, display: String?) {
+        val key = merchantKey(concept)
+        if (key.isEmpty()) return
+        val clean = display?.trim().orEmpty().take(MAX_CATEGORY_NAME * 2)
+        if (clean.isEmpty()) dao.deleteShopName(key) else dao.putShopName(ShopNameEntity(key, clean))
+        onChange()
+    }
+
+    suspend fun setSetting(key: String, value: String?) {
+        if (value == null) dao.deleteSetting(key) else dao.putSetting(SettingEntity(key, value))
+        hints?.hasPlans = true
+        onChange()
+    }
+
+    /** What an account is by default, and the balance under which it warns. Both are optional. */
+    suspend fun setAccountRules(accountId: String, defaultCategory: Category?, minBalanceMinor: Long?) {
+        require(defaultCategory?.internal != true && (minBalanceMinor ?: 0) >= 0)
+        dao.accounts().find { it.id == accountId }?.let { dao.putAccount(it.copy(defaultCategory = defaultCategory, minBalanceMinor = minBalanceMinor)) }
+        hints?.hasPlans = true
+        onChange()
+    }
+
+    suspend fun setRecurringPaused(id: Long, paused: Boolean) = change { dao.recurring(id)?.let { dao.putRecurring(it.copy(paused = paused)) } }
+
+    /** The new price becomes the expected one. */
+    suspend fun acceptPrice(id: Long) = change { dao.recurring(id)?.let { r -> r.lastChargeMinor?.let { dao.putRecurring(r.copy(amountMinor = it, lastChargeMinor = null)) } } }
+
+    /** The rise is no news any more. */
+    suspend fun dismissPrice(id: Long) = change { dao.recurring(id)?.let { dao.putRecurring(it.copy(lastChargeMinor = null)) } }
 
     /** Splits one payment between categories. Fewer than two lines remove the split. Nothing changes if the lines do not add up. */
     suspend fun setSplits(id: Long, lines: List<Pair<Category, Long>>) = change {
@@ -582,7 +721,7 @@ class Ledger(
             MovementEntity(
                 uid = UUID.randomUUID().toString(), amountMinor = row.amountMinor, concept = row.concept, kind = row.kind,
                 at = row.date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli(), accountId = accountId,
-                category = categorizer.categorize(row.concept, row.kind), fixed = true, imported = true,
+                category = categorizer.categorize(row.concept, row.kind, row.amountMinor, accountId), fixed = true, imported = true,
             ).let { it.copy(assetId = findAsset(it)) }
         }
         dao.addMovements(new)
@@ -727,6 +866,7 @@ class Ledger(
     suspend fun wipe() = db.withTransaction {
         dao.clearMovements(); dao.clearParts(); dao.clearAccounts(); dao.clearRules(); dao.clearAliases(); dao.clearBudgets(); dao.clearRecurring()
         dao.clearDismissed(); dao.clearAssets(); dao.clearAssetRules(); dao.clearNotices(); dao.clearOutbox(); dao.clearSentAlerts(); dao.clearSplits(); dao.clearTags(); dao.clearTemplates()
+        dao.clearCustomCategories(); dao.clearAdvancedRules(); dao.clearShopNames(); dao.clearSettings()
         receipts?.deleteAll()
         dao.restoreAccounts(PiggyDatabase.DefaultAccounts.all)
         hints?.hasPendingNotices = false
@@ -739,6 +879,7 @@ class Ledger(
             accounts = dao.accounts(), movements = dao.movements(), parts = dao.allParts().map { it.copy(noticeId = 0) }, rules = dao.rules(), aliases = dao.aliases(),
             budgets = dao.budgets(), recurring = dao.recurring(), dismissed = dao.dismissed(), assets = dao.assets(), assetRules = dao.assetRules(),
             splits = dao.allSplits(), tags = dao.allTags(), templates = dao.templates(),
+            customCategories = dao.customCategories(), advancedRules = dao.advancedRules(), shopNames = dao.shopNames(), settings = dao.settings(),
         )
     }
 
@@ -757,6 +898,10 @@ class Ledger(
         dao.clearSplits()
         dao.clearTags()
         dao.clearTemplates()
+        dao.clearCustomCategories()
+        dao.clearAdvancedRules()
+        dao.clearShopNames()
+        dao.clearSettings()
         dao.unlinkNotices()
         val known = snapshot.accounts.map { it.id }.toSet()
         dao.restoreAccounts(snapshot.accounts + PiggyDatabase.DefaultAccounts.all.filter { it.id !in known })
@@ -772,6 +917,10 @@ class Ledger(
         dao.addSplits(snapshot.splits)
         dao.addTags(snapshot.tags)
         dao.restoreTemplates(snapshot.templates)
+        dao.restoreCustomCategories(snapshot.customCategories)
+        dao.restoreAdvancedRules(snapshot.advancedRules)
+        dao.restoreShopNames(snapshot.shopNames)
+        dao.restoreSettings(snapshot.settings)
         // A queued change of a movement that is gone would be read as a deletion, and the sheet should not lose it.
         dao.forgetOutboxUpdates()
         // The sheet may have a later state of the rest.

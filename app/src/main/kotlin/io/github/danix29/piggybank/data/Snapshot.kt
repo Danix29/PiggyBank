@@ -22,6 +22,10 @@ data class Snapshot(
     val splits: List<SplitEntity> = emptyList(),
     val tags: List<MovementTagEntity> = emptyList(),
     val templates: List<ReadingTemplateEntity> = emptyList(),
+    val customCategories: List<CustomCategoryEntity> = emptyList(),
+    val advancedRules: List<AdvancedRuleEntity> = emptyList(),
+    val shopNames: List<ShopNameEntity> = emptyList(),
+    val settings: List<SettingEntity> = emptyList(),
 ) {
     companion object {
         const val VERSION = 1
