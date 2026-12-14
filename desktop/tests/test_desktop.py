@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -160,6 +162,17 @@ def test_new_formula_error_discards_everything(book: Path) -> None:
         wb.Worksheets("Resumen").Range("B1").Formula = "=1/0"
     assert book.read_bytes() == before
     assert not list(book.parent.glob(".piggybank-*"))
+
+
+def test_old_working_copies_are_removed(book: Path) -> None:
+    old, recent, other = (book.parent / name for name in (".piggybank-1.xlsx", ".piggybank-2.xlsx", "piggybank-3.xlsx"))
+    for path in (old, recent, other):
+        path.touch()
+    two_days_ago = time.time() - 48 * 3600
+    for path in (old, other):
+        os.utime(path, (two_days_ago, two_days_ago))
+    run(book, change())
+    assert [path.exists() for path in (old, recent, other)] == [False, True, True]
 
 
 def test_failure_halfway_leaves_the_original(book: Path) -> None:
