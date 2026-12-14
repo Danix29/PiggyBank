@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,12 +18,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import io.github.danix29.piggybank.PiggyApp
 import io.github.danix29.piggybank.core.Statement
 import io.github.danix29.piggybank.formatMoney
 import io.github.danix29.piggybank.piggy
 import io.github.danix29.piggybank.short
 import io.github.danix29.piggybank.statement.StatementReader
 import io.github.danix29.piggybank.statement.UnreadableStatement
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -33,16 +36,24 @@ private const val RECENT_DAYS = 7L
 /** Only a recent statement says what there is in the account now. */
 fun isRecent(statement: Statement, today: LocalDate): Boolean = statement.lastBalance != null && statement.rows.last().date >= today.minusDays(RECENT_DAYS)
 
-@Composable
-fun StatementSection(state: UiState) {
-    val context = LocalContext.current
-    val app = context.piggy
-    val scope = rememberCoroutineScope()
-    var statement by remember { mutableStateOf<Statement?>(null) }
-    var message by rememberSaveable { mutableStateOf<String?>(null) }
-    var reading by remember { mutableStateOf(false) }
+/** One statement at a time, whether it was chosen in the settings or shared by the app of the bank. */
+@Stable
+class StatementImport(private val app: PiggyApp, private val scope: CoroutineScope) {
+    var statement by mutableStateOf<Statement?>(null)
+        private set
+    var message by mutableStateOf<String?>(null)
+        private set
+    var reading by mutableStateOf(false)
+        private set
 
-    fun read(uri: Uri) {
+    /** Nothing is stored until the user chooses the account. */
+    fun read(uri: Uri?) {
+        if (reading) return
+        statement = null
+        if (uri == null) {
+            message = "No se ha compartido ningún archivo. Comparte el PDF o CSV del extracto."
+            return
+        }
         reading = true
         message = null
         scope.launch {
@@ -56,33 +67,45 @@ fun StatementSection(state: UiState) {
         }
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::read) }
-    Section("Extractos del banco") {
-        Muted(message ?: "Añade los movimientos de un PDF o CSV a la cuenta que elijas. Los que ya tengas no se repiten.")
-        SecondaryButton(if (reading) "Leyendo…" else "Importar extracto", enabled = !reading) {
-            // Some file managers give CSV files odd types, so the content decides and not the type.
-            picker.launch(arrayOf("application/pdf", "text/*", "application/csv", "application/vnd.ms-excel", "application/octet-stream"))
-        }
-    }
-    statement?.let { read ->
-        StatementSheet(read, state, onClose = { statement = null }) { accountId, updateBalance ->
-            statement = null
-            // Not tied to the screen: leaving it halfway must not cancel the import.
-            app.scope.launch {
-                val result = runCatching { app.ledger.importStatement(accountId, read, updateBalance) }.getOrNull()
-                val outcome = when {
-                    result == null -> "No se ha podido importar. No se ha cambiado nada."
-                    result.known == 0 -> "Añadidos ${result.added} movimientos."
-                    else -> "Añadidos ${result.added} movimientos. ${result.known} ya los tenías."
-                }
-                withContext(Dispatchers.Main) { message = outcome }
+    fun discard() { statement = null }
+
+    fun save(accountId: String, updateBalance: Boolean) {
+        val read = statement ?: return
+        statement = null
+        // Not tied to the screen: leaving it halfway must not cancel the import.
+        app.scope.launch {
+            val result = runCatching { app.ledger.importStatement(accountId, read, updateBalance) }.getOrNull()
+            val outcome = when {
+                result == null -> "No se ha podido importar. No se ha cambiado nada."
+                result.known == 0 -> "Añadidos ${result.added} movimientos."
+                else -> "Añadidos ${result.added} movimientos. ${result.known} ya los tenías."
             }
+            withContext(Dispatchers.Main) { message = outcome }
         }
     }
 }
 
 @Composable
-private fun StatementSheet(statement: Statement, state: UiState, onClose: () -> Unit, onImport: (String, Boolean) -> Unit) {
+fun rememberStatementImport(): StatementImport {
+    val app = LocalContext.current.piggy
+    val scope = rememberCoroutineScope()
+    return remember { StatementImport(app, scope) }
+}
+
+@Composable
+fun StatementSection(import: StatementImport) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(import::read) }
+    Section("Extractos del banco") {
+        Muted(import.message ?: "Añade los movimientos de un PDF o CSV a la cuenta que elijas. Los que ya tengas no se repiten. También puedes compartirlo desde la app del banco.")
+        SecondaryButton(if (import.reading) "Leyendo…" else "Importar extracto", enabled = !import.reading) {
+            // Some file managers give CSV files odd types, so the content decides and not the type.
+            picker.launch(arrayOf("application/pdf", "text/*", "application/csv", "application/vnd.ms-excel", "application/octet-stream"))
+        }
+    }
+}
+
+@Composable
+fun StatementSheet(statement: Statement, state: UiState, onClose: () -> Unit, onImport: (String, Boolean) -> Unit) {
     var account by rememberSaveable { mutableStateOf<String?>(null) }
     var updateBalance by rememberSaveable { mutableStateOf(isRecent(statement, LocalDate.now())) }
     val rows = statement.rows

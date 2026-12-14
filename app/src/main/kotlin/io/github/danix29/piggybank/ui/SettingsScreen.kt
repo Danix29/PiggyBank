@@ -128,7 +128,7 @@ private fun Context.openBatterySettings() =
     open(Intent(SystemSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", packageName, null)))
 
 @Composable
-fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, onInvest: () -> Unit) {
+fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: StatementImport, onInvest: () -> Unit) {
     val settings = LocalContext.current.piggy.settings
     var account by remember { mutableStateOf<AccountEntity?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -154,7 +154,7 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, onInvest:
                 "Cotizaciones públicas, solo con la app abierta", if (count == 0) "Añadir" else formatMoney(state.portfolio.valueMinor), onClick = onInvest,
             )
         }
-        StatementSection(state)
+        StatementSection(import)
         Section("Alertas de saldo") {
             val days = preferences.alertDays
             Text("Avisar $days ${if (days == 1) "día" else "días"} antes del cobro")

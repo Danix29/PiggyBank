@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PiggyBank</string>
+    <string name="add_statement">Añadir extracto</string>
+    <string name="add_movement">Añadir gasto</string>
+    <string name="add_movement_long">Añadir gasto rápido</string>
 </resources>

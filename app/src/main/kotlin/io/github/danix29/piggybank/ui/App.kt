@@ -5,17 +5,22 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,10 +28,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import io.github.danix29.piggybank.Preferences
 import io.github.danix29.piggybank.R
+import io.github.danix29.piggybank.Request
 import io.github.danix29.piggybank.data.Ledger
 import io.github.danix29.piggybank.piggy
 import kotlinx.coroutines.launch
@@ -43,17 +49,29 @@ private enum class Tab(val label: String, @param:DrawableRes val icon: Int) {
 typealias Act = (suspend Ledger.() -> Unit) -> Unit
 
 @Composable
-fun Root(state: UiState, preferences: Preferences) {
+fun Root(state: UiState, preferences: Preferences, request: Request? = null, onAnswered: () -> Unit = {}) {
     val app = LocalContext.current.piggy
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var investing by rememberSaveable { mutableStateOf(false) }
     val prices = rememberPrices(state.assets)
+    val import = rememberStatementImport()
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(request) {
+        when (request) {
+            is Request.ReadStatement -> import.read(request.uri)
+            Request.AddMovement -> adding = true
+            null -> return@LaunchedEffect
+        }
+        onAnswered()
+    }
+    LaunchedEffect(import.message) { import.message?.let { snackbar.showSnackbar(it) } }
     val act: Act = remember(app) { { block -> app.scope.launch { app.ledger.block() } } }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
                 Tab.entries.forEach {
@@ -78,10 +96,12 @@ fun Root(state: UiState, preferences: Preferences) {
                 Tab.MOVEMENTS -> MovementsScreen(state, onOpen = { openId = it })
                 Tab.ANALYSIS -> AnalysisScreen(state, onOpen = { openId = it })
                 Tab.PLANNING -> PlanningScreen(state, act)
-                Tab.SETTINGS -> SettingsScreen(state, preferences, act, onInvest = { investing = true })
+                Tab.SETTINGS -> SettingsScreen(state, preferences, act, import, onInvest = { investing = true })
             }
+            if (import.reading) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }
+    import.statement?.let { StatementSheet(it, state, onClose = import::discard, onImport = import::save) }
     state.movement(openId)?.let { MovementSheet(it, state, act, onClose = { openId = null }) }
     if (adding) MovementEditor(null, state, act, onClose = { adding = false })
 }

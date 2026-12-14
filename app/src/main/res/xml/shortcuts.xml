@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The package has to be written out, so the debug version has its own copy. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="add_movement"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_add"
+        android:shortcutShortLabel="@string/add_movement"
+        android:shortcutLongLabel="@string/add_movement_long">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="io.github.danix29.piggybank"
+            android:targetClass="io.github.danix29.piggybank.MainActivity">
+            <extra android:name="add_movement" android:value="true" />
+        </intent>
+    </shortcut>
+</shortcuts>
