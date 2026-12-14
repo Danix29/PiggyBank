@@ -70,9 +70,17 @@ data class MovementEntity(
     @ColumnInfo(defaultValue = "") val note: String = "",
     /** Investment this contribution or withdrawal belongs to. */
     val assetId: Long? = null,
+    /** Left out of the statistics by the user. The money still moved, so the balance counts it. */
+    @ColumnInfo(defaultValue = "0") val excluded: Boolean = false,
+    /** A hold: it counts nowhere until the real charge arrives and takes its place. */
+    @ColumnInfo(defaultValue = "0") val provisional: Boolean = false,
+    /** The purchase this refund gives money back for. */
+    val refundOf: Long? = null,
+    /** Name of the encrypted photo of the receipt. */
+    val receipt: String? = null,
 ) {
-    val pending: Boolean get() = reviewOf != null || needsCheck || currency != EUR
-    val internal: Boolean get() = transferId != null || category.internal
+    val pending: Boolean get() = reviewOf != null || needsCheck || currency != EUR || provisional
+    val internal: Boolean get() = transferId != null || category.internal || excluded
     val refund: Boolean get() = kind == Kind.CARD && amountMinor > 0
 
     /** Money that went into the investment; negative when it came back. */
@@ -86,6 +94,31 @@ data class MovementEntity(
 }
 
 private val uuid = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+/** One line of a payment split between categories. The lines add up to the amount of the movement. */
+@Serializable
+@Entity(tableName = "split", indices = [Index("movementId")])
+data class SplitEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val movementId: Long,
+    val category: Category,
+    val amountMinor: Long,
+)
+
+@Serializable
+@Entity(tableName = "movement_tag", primaryKeys = ["movementId", "tag"], indices = [Index("tag")])
+data class MovementTagEntity(val movementId: Long, val tag: String)
+
+/** What the user taught about one kind of notice. */
+@Serializable
+@Entity(tableName = "reading_template")
+data class ReadingTemplateEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val source: Source,
+    val pattern: String,
+    val income: Boolean,
+    val createdAt: Long,
+)
 
 /** What one notice said about a movement. Keeping the parts makes every merge reversible. */
 @Serializable

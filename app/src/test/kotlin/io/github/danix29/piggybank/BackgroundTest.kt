@@ -14,6 +14,7 @@ import io.github.danix29.piggybank.data.NoticeStatus
 import io.github.danix29.piggybank.data.PiggyDatabase
 import io.github.danix29.piggybank.data.RawNotice
 import io.github.danix29.piggybank.data.SentAlertEntity
+import io.github.danix29.piggybank.data.SplitEntity
 import io.github.danix29.piggybank.data.balances
 import io.github.danix29.piggybank.data.currentBalances
 import io.github.danix29.piggybank.data.monthSpending
@@ -22,6 +23,7 @@ import io.github.danix29.piggybank.sync.SyncOutcome
 import io.github.danix29.piggybank.sync.checkReply
 import io.github.danix29.piggybank.sync.checkStatus
 import io.github.danix29.piggybank.sync.outcomeOf
+import io.github.danix29.piggybank.ui.UiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -60,7 +62,7 @@ class BackgroundTest {
             kind = Kind.entries.random(random), at = at.toInstant().toEpochMilli(), accountId = listOf("b100", "santander", null).random(random),
             category = Category.entries.random(random), reviewOf = if (random.nextInt(8) == 0) 1 else null,
             reviewReason = Reason.LATE, needsCheck = random.nextInt(8) == 0, transferId = if (random.nextInt(8) == 0) 1 else null,
-            imported = random.nextInt(3) == 0,
+            imported = random.nextInt(3) == 0, provisional = random.nextInt(10) == 0, excluded = random.nextInt(8) == 0,
         )
     }
 
@@ -72,9 +74,15 @@ class BackgroundTest {
         dao.accounts().filter { it.id != "revolut" }.forEach { dao.putAccount(it.copy(openingMinor = 1_000, openingAt = opening)) }
         repeat(600) { dao.addMovement(random(it, random)) }
 
+        // Some payments are split, with lines that add up to their amount.
+        val open = Category.entries.filter { !it.internal }
+        dao.movements().filter { it.amountMinor < -1 && !it.internal && it.id % 3 == 0L }.forEach {
+            val first = it.amountMinor / 3
+            dao.addSplits(listOf(SplitEntity(movementId = it.id, category = open.random(random), amountMinor = first), SplitEntity(movementId = it.id, category = open.random(random), amountMinor = it.amountMinor - first)))
+        }
         val all = dao.movements()
         assertEquals(balances(dao.accounts(), all), dao.currentBalances())
-        val expected = summarize(all.map { it.line(zone) }, month).byCategory
+        val expected = UiState(movements = all, splits = dao.allSplits().groupBy { it.movementId }, zone = zone).summary(month).byCategory
         assertTrue(expected.size > 8)
         assertEquals(expected, dao.monthSpending(month, zone))
         db.close()

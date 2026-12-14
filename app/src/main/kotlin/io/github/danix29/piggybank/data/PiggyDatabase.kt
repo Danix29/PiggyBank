@@ -25,6 +25,11 @@ import java.util.concurrent.TimeUnit
 
 data class PartSource(val movementId: Long, val source: Source)
 
+data class RefundedTotal(val id: Long, val total: Long)
+
+/** When the notices of each app last arrived, and how many there have been. */
+data class SourceActivity(val source: Source, val lastAt: Long, val total: Int)
+
 data class AccountTotal(val accountId: String, val total: Long)
 
 data class CategoryTotal(val category: Category, val total: Long)
@@ -56,11 +61,38 @@ interface PiggyDao {
     @Delete suspend fun deleteMovement(movement: MovementEntity)
     @Query("SELECT * FROM movement WHERE id = :id") suspend fun movement(id: Long): MovementEntity?
     @Query("SELECT * FROM movement WHERE uid IN (:uids)") suspend fun movementsByUid(uids: List<String>): List<MovementEntity>
-    @Query("SELECT * FROM movement WHERE at BETWEEN :from AND :to AND reviewOf IS NULL AND imported = 0")
+    @Query("SELECT * FROM movement WHERE at BETWEEN :from AND :to AND reviewOf IS NULL AND imported = 0 AND provisional = 0")
     suspend fun matchable(from: Long, to: Long): List<MovementEntity>
     @Query("SELECT * FROM movement WHERE reviewOf = :id") suspend fun reviewsOf(id: Long): List<MovementEntity>
     @Query("SELECT * FROM movement") suspend fun movements(): List<MovementEntity>
+    @Query("SELECT * FROM movement WHERE amountMinor < 0 AND at BETWEEN :from AND :to AND reviewOf IS NULL AND provisional = 0 AND currency = 'EUR'")
+    suspend fun purchasesBetween(from: Long, to: Long): List<MovementEntity>
+    @Query("SELECT refundOf AS id, SUM(amountMinor) AS total FROM movement WHERE refundOf IS NOT NULL GROUP BY refundOf")
+    suspend fun refundedTotals(): List<RefundedTotal>
+    @Query("SELECT * FROM movement WHERE provisional = 1 AND accountId = :accountId AND at BETWEEN :from AND :to")
+    suspend fun holds(accountId: String, from: Long, to: Long): List<MovementEntity>
+    @Query("SELECT * FROM movement WHERE receipt IS NOT NULL") suspend fun withReceipts(): List<MovementEntity>
     @Query("SELECT * FROM movement ORDER BY at DESC, id DESC") fun observeMovements(): Flow<List<MovementEntity>>
+
+    @Query("SELECT * FROM split") fun observeSplits(): Flow<List<SplitEntity>>
+    @Query("SELECT * FROM split") suspend fun allSplits(): List<SplitEntity>
+    @Query("SELECT * FROM split WHERE movementId = :id") suspend fun splitsOf(id: Long): List<SplitEntity>
+    @Insert suspend fun addSplits(all: List<SplitEntity>)
+    @Query("DELETE FROM split WHERE movementId = :id") suspend fun deleteSplitsOf(id: Long)
+    @Query("DELETE FROM split") suspend fun clearSplits()
+    @Query("SELECT * FROM movement_tag") fun observeTags(): Flow<List<MovementTagEntity>>
+    @Query("SELECT * FROM movement_tag") suspend fun allTags(): List<MovementTagEntity>
+    @Query("SELECT * FROM movement_tag WHERE movementId = :id") suspend fun tagsOf(id: Long): List<MovementTagEntity>
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun addTags(all: List<MovementTagEntity>)
+    @Query("DELETE FROM movement_tag WHERE movementId = :id") suspend fun deleteTagsOf(id: Long)
+    @Query("DELETE FROM movement_tag") suspend fun clearTags()
+    @Query("SELECT * FROM reading_template ORDER BY id") suspend fun templates(): List<ReadingTemplateEntity>
+    @Insert suspend fun addTemplate(template: ReadingTemplateEntity): Long
+    @Query("DELETE FROM reading_template") suspend fun clearTemplates()
+    @Query("DELETE FROM reading_template WHERE id = :id") suspend fun deleteTemplate(id: Long)
+    @Insert suspend fun restoreTemplates(all: List<ReadingTemplateEntity>)
+    @Query("UPDATE notice SET status = 'PENDING' WHERE status = 'UNRECOGNIZED' AND source = :source") suspend fun requeueUnrecognized(source: Source)
+    @Query("SELECT source, MAX(at) AS lastAt, COUNT(*) AS total FROM part GROUP BY source") suspend fun partsBySource(): List<SourceActivity>
 
     @Insert suspend fun addPart(part: PartEntity)
     @Update suspend fun updatePart(part: PartEntity)
@@ -80,16 +112,25 @@ interface PiggyDao {
     @Query(
         """SELECT a.id AS accountId, a.openingMinor + COALESCE((
                SELECT SUM(m.amountMinor) FROM movement m WHERE m.accountId = a.id AND m.at > a.openingAt
-               AND m.reviewOf IS NULL AND m.needsCheck = 0 AND m.currency = 'EUR' AND m.imported = 0), 0) AS total
+               AND m.reviewOf IS NULL AND m.needsCheck = 0 AND m.provisional = 0 AND m.currency = 'EUR' AND m.imported = 0), 0) AS total
            FROM account a WHERE a.openingMinor IS NOT NULL""",
     )
     suspend fun accountTotals(): List<AccountTotal>
 
     /** Same rule as the monthly summary: a card refund reduces what was spent. */
     @Query(
-        """SELECT category, -SUM(amountMinor) AS total FROM movement WHERE at >= :from AND at < :until
-           AND reviewOf IS NULL AND needsCheck = 0 AND currency = 'EUR' AND transferId IS NULL AND category NOT IN (:internal)
-           AND (amountMinor < 0 OR (kind = 'CARD' AND amountMinor > 0)) GROUP BY category""",
+        """SELECT category, -SUM(total) AS total FROM (
+             SELECT m.category AS category, m.amountMinor AS total FROM movement m
+             WHERE m.at >= :from AND m.at < :until AND m.reviewOf IS NULL AND m.needsCheck = 0 AND m.provisional = 0 AND m.excluded = 0
+               AND m.currency = 'EUR' AND m.transferId IS NULL AND m.category NOT IN (:internal)
+               AND (m.amountMinor < 0 OR (m.kind = 'CARD' AND m.amountMinor > 0))
+               AND NOT EXISTS (SELECT 1 FROM split s WHERE s.movementId = m.id)
+             UNION ALL
+             SELECT s.category AS category, s.amountMinor AS total FROM split s JOIN movement m ON m.id = s.movementId
+             WHERE m.at >= :from AND m.at < :until AND m.reviewOf IS NULL AND m.needsCheck = 0 AND m.provisional = 0 AND m.excluded = 0
+               AND m.currency = 'EUR' AND m.transferId IS NULL AND m.category NOT IN (:internal) AND s.category NOT IN (:internal)
+               AND (m.amountMinor < 0 OR (m.kind = 'CARD' AND m.amountMinor > 0))
+           ) GROUP BY category""",
     )
     suspend fun categoryTotals(from: Long, until: Long, internal: List<Category>): List<CategoryTotal>
 
@@ -182,8 +223,9 @@ suspend fun PiggyDao.monthSpending(month: YearMonth, zone: ZoneId): Map<Category
         NoticeEntity::class, MovementEntity::class, PartEntity::class, AccountEntity::class, RuleEntity::class,
         AliasEntity::class, BudgetEntity::class, RecurringEntity::class, DismissedSuggestionEntity::class,
         SentAlertEntity::class, OutboxEntity::class, AssetEntity::class, AssetRuleEntity::class,
+        SplitEntity::class, MovementTagEntity::class, ReadingTemplateEntity::class,
     ],
-    version = 2,
+    version = 3,
 )
 abstract class PiggyDatabase : RoomDatabase() {
     abstract fun dao(): PiggyDao
@@ -222,12 +264,30 @@ abstract class PiggyDatabase : RoomDatabase() {
             ).forEach(db::execSQL)
         }
 
+        /** Splits, tags, taught readings, holds, refunds, receipts, and the accounts of the banks added since. */
+        val FROM_2_TO_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                listOf(
+                    "ALTER TABLE `movement` ADD COLUMN `excluded` INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE `movement` ADD COLUMN `provisional` INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE `movement` ADD COLUMN `refundOf` INTEGER",
+                    "ALTER TABLE `movement` ADD COLUMN `receipt` TEXT",
+                    "CREATE TABLE IF NOT EXISTS `split` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `movementId` INTEGER NOT NULL, `category` TEXT NOT NULL, `amountMinor` INTEGER NOT NULL)",
+                    "CREATE INDEX IF NOT EXISTS `index_split_movementId` ON `split` (`movementId`)",
+                    "CREATE TABLE IF NOT EXISTS `movement_tag` (`movementId` INTEGER NOT NULL, `tag` TEXT NOT NULL, PRIMARY KEY(`movementId`, `tag`))",
+                    "CREATE INDEX IF NOT EXISTS `index_movement_tag_tag` ON `movement_tag` (`tag`)",
+                    "CREATE TABLE IF NOT EXISTS `reading_template` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `source` TEXT NOT NULL, `pattern` TEXT NOT NULL, `income` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)",
+                ).forEach(db::execSQL)
+                DefaultAccounts.all.forEach { db.execSQL("INSERT OR IGNORE INTO account (id, label, openingAt) VALUES (?, ?, 0)", arrayOf(it.id, it.label)) }
+            }
+        }
+
         fun open(context: Context): PiggyDatabase = build(context, "piggybank.db", 2, TimeUnit.MINUTES)
 
         /** SQLite frees its caches when nobody uses it and reopens by itself with the next notice. */
         @OptIn(ExperimentalRoomApi::class)
         fun build(context: Context, name: String, idle: Long, unit: TimeUnit): PiggyDatabase =
             Room.databaseBuilder(context, PiggyDatabase::class.java, name).addCallback(DefaultAccounts)
-                .addMigrations(FROM_1_TO_2).setAutoCloseTimeout(idle, unit).build()
+                .addMigrations(FROM_1_TO_2, FROM_2_TO_3).setAutoCloseTimeout(idle, unit).build()
     }
 }

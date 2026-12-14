@@ -4,9 +4,13 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import io.github.danix29.piggybank.core.AssetType
 import io.github.danix29.piggybank.core.Category
+import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.data.AssetEntity
 import io.github.danix29.piggybank.data.AssetRuleEntity
+import io.github.danix29.piggybank.data.MovementTagEntity
 import io.github.danix29.piggybank.data.PiggyDatabase
+import io.github.danix29.piggybank.data.ReadingTemplateEntity
+import io.github.danix29.piggybank.data.SplitEntity
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -14,6 +18,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -42,6 +47,27 @@ class MigrationTest {
         }
     }
 
+    @Test fun `version 2 gains the new tables and the accounts of the new banks`() = runBlocking {
+        create("two.db", 2) {
+            execSQL("INSERT INTO account (id, label, openingMinor, openingAt) VALUES ('b100', 'B100', 10000, 5)")
+            execSQL(
+                "INSERT INTO movement (id, uid, amountMinor, currency, concept, kind, at, accountId, category, categoryByUser, fixed, needsCheck, imported, note) " +
+                    "VALUES (3, 'u3', -900, 'EUR', 'TIENDA', 'CARD', 10, 'b100', 'FOOD', 0, 0, 0, 0, 'hola')",
+            )
+        }
+        val db = PiggyDatabase.build(context, "two.db", 1, TimeUnit.MINUTES)
+        val dao = db.dao()
+        val movement = dao.movements().single()
+        assertEquals(listOf("u3", "hola", false, false, null, null), listOf(movement.uid, movement.note, movement.excluded, movement.provisional, movement.refundOf, movement.receipt))
+        assertEquals(10_000L, dao.accounts().single { it.id == "b100" }.openingMinor)
+        assertTrue(listOf("bbva", "caixabank", "ing", "openbank", "n26", "wise", "paypal").all { id -> dao.accounts().any { it.id == id } })
+        dao.addSplits(listOf(SplitEntity(movementId = 3, category = Category.FOOD, amountMinor = -400), SplitEntity(movementId = 3, category = Category.OTHER, amountMinor = -500)))
+        dao.addTags(listOf(MovementTagEntity(3, "japon")))
+        dao.addTemplate(ReadingTemplateEntity(source = Source.B100, pattern = "x", income = false, createdAt = 1))
+        assertEquals(listOf(2, 1, 1), listOf(dao.splitsOf(3).size, dao.tagsOf(3).size, dao.templates().size))
+        db.close()
+    }
+
     @Test fun `version 1 keeps everything and gains notes and investments`() = runBlocking {
         create("old.db", 1) {
             execSQL("INSERT INTO account (id, label, openingMinor, openingAt) VALUES ('b100', 'B100', 10000, 5)")
@@ -58,7 +84,7 @@ class MigrationTest {
         val movement = dao.movements().single()
         assertEquals(listOf(7L, "u7", -150L, Category.FOOD, ""), listOf(movement.id, movement.uid, movement.amountMinor, movement.category, movement.note))
         assertNull(movement.assetId)
-        assertEquals(10_000L, dao.accounts().single().openingMinor)
+        assertEquals(10_000L, dao.accounts().single { it.id == "b100" }.openingMinor)
         assertEquals(1, dao.rules().size)
         assertEquals("u7", dao.outbox(5).single().uid)
         val id = dao.addAsset(AssetEntity(name = "Fondo Ejemplo", type = AssetType.FUND, units = 0.004512, lastPrice = 62.7604))

@@ -24,6 +24,7 @@ import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.data.NoticeEntity
 import io.github.danix29.piggybank.data.PiggyDao
 import io.github.danix29.piggybank.data.RecurringEntity
+import io.github.danix29.piggybank.data.SplitEntity
 import io.github.danix29.piggybank.data.balances
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -50,16 +51,27 @@ data class UiState(
     val zone: ZoneId = ZoneId.systemDefault(),
     val listening: Set<Source> = Source.entries.toSet(),
     val assets: List<AssetEntity> = emptyList(),
+    val splits: Map<Long, List<SplitEntity>> = emptyMap(),
+    val tags: Map<Long, Set<String>> = emptyMap(),
 ) {
+    /** The tags in use, the most used first. */
+    val allTags: List<String> = tags.values.flatten().groupingBy { it }.eachCount().entries.sortedWith(compareBy({ -it.value }, { it.key })).map { it.key }
+
     /** The ones worth showing. [accounts] keeps them all, because a hidden account still owns its name. */
     val shownAccounts: List<AccountEntity> = visibleAccounts(accounts, movements.mapNotNullTo(mutableSetOf()) { it.accountId }, listening)
-    val reviews: List<MovementEntity> = movements.filter { it.pending }
+    val reviews: List<MovementEntity> = movements.filter { it.pending && !it.provisional }
     private val byId = movements.associateBy { it.id }
     fun movement(id: Long?): MovementEntity? = byId[id]
     private val accountLabels = accounts.associate { it.id to it.label }
     fun accountLabel(id: String?): String? = accountLabels[id]
     /** Worked out once per change of the data, not once per screen and per month. */
-    val lines: List<LedgerLine> by lazy(LazyThreadSafetyMode.NONE) { movements.map { it.line(zone) } }
+    val lines: List<LedgerLine> by lazy(LazyThreadSafetyMode.NONE) {
+        movements.flatMap { m ->
+            val parts = splits[m.id]
+            // A split payment counts in each of its categories.
+            if (parts == null) listOf(m.line(zone)) else parts.map { m.line(zone).copy(amountMinor = it.amountMinor, category = it.category) }
+        }
+    }
     fun summary(month: YearMonth): MonthSummary = summarize(lines, month)
 
     val portfolio: Portfolio = portfolioOf(assets.map { it.holding })
@@ -107,7 +119,10 @@ data class Contributions(val name: String, val accountId: String?, val movements
 
 data class Origin(val name: String, val total: Long, val movements: List<MovementEntity>)
 
-private class Ledgered(val movements: List<MovementEntity>, val sources: Map<Long, Set<Source>>, val accounts: List<AccountEntity>)
+private class Ledgered(
+    val movements: List<MovementEntity>, val sources: Map<Long, Set<Source>>, val accounts: List<AccountEntity>,
+    val splits: Map<Long, List<SplitEntity>>, val tags: Map<Long, Set<String>>,
+)
 private class Planned(val budgets: Map<Category, Long>, val recurring: List<RecurringEntity>, val dismissed: List<DismissedSuggestionEntity>)
 
 /** Repeats the last result while it receives the very same objects. */
@@ -132,8 +147,12 @@ fun observeUi(
 ): Flow<UiState> = flow {
     val ledger = combine(
         dao.observeMovements().distinctUntilChanged(), dao.observePartSources().distinctUntilChanged(), dao.observeAccounts().distinctUntilChanged(),
-    ) { movements, parts, accounts ->
-        Ledgered(movements, parts.groupBy({ it.movementId }, { it.source }).mapValues { it.value.toSet() }, accounts)
+        dao.observeSplits().distinctUntilChanged(), dao.observeTags().distinctUntilChanged(),
+    ) { movements, parts, accounts, splits, tags ->
+        Ledgered(
+            movements, parts.groupBy({ it.movementId }, { it.source }).mapValues { it.value.toSet() }, accounts,
+            splits.groupBy { it.movementId }, tags.groupBy({ it.movementId }, { it.tag }).mapValues { it.value.toSet() },
+        )
     }
     val plan = combine(
         dao.observeBudgets().distinctUntilChanged(), dao.observeRecurring().distinctUntilChanged(), dao.observeDismissed().distinctUntilChanged(),
@@ -149,7 +168,7 @@ fun observeUi(
             val balances = balanceMemo.of(l.accounts, l.movements) { balances(l.accounts, l.movements) }
             UiState(
                 movements = l.movements, sources = l.sources, accounts = l.accounts, balances = balances,
-                budgets = p.budgets, recurring = p.recurring, unread = unread, zone = zone, listening = sources, assets = assets,
+                budgets = p.budgets, recurring = p.recurring, unread = unread, zone = zone, listening = sources, assets = assets, splits = l.splits, tags = l.tags,
                 shortfalls = shortfalls(balances, p.recurring.map { it.toCore() }, today, daysAhead),
                 suggestions = suggestionMemo.of(l.movements, p.recurring, p.dismissed) { suggestions(l.movements, p, today, zone) },
             )
