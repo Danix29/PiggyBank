@@ -2,6 +2,7 @@ package io.github.danix29.piggybank.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -108,6 +109,11 @@ fun IncomeExpenseChart(points: List<MonthPoint>, selected: Int, onSelect: (Int) 
                     val slot = (size.width - left) / points.size
                     if (tap.x >= left) onSelect(((tap.x - left) / slot).toInt().coerceIn(points.indices))
                 }
+            }
+            // Sliding the finger along the chart moves the selection.
+            .pointerInput(points.size) {
+                fun at(x: Float) { val left = 34.dp.toPx(); if (x >= left) onSelect(((x - left) / ((size.width - left) / points.size)).toInt().coerceIn(points.indices)) }
+                detectHorizontalDragGestures(onDragStart = { at(it.x) }) { change, _ -> at(change.position.x) }
             },
     ) {
         val ceiling = measurer.measure("0", muted).size.height / 2f
@@ -157,6 +163,10 @@ fun SpendingPaceChart(current: List<Long>, previous: List<Long>, days: Int, sele
                     val left = 34.dp.toPx()
                     onSelect((((tap.x - left) / (size.width - left)) * (days - 1)).toInt().plus(1).coerceIn(1, days))
                 }
+            }
+            .pointerInput(days) {
+                fun at(x: Float) { val left = 34.dp.toPx(); onSelect((((x - left) / (size.width - left)) * (days - 1)).toInt().plus(1).coerceIn(1, days)) }
+                detectHorizontalDragGestures(onDragStart = { at(it.x) }) { change, _ -> at(change.position.x) }
             },
     ) {
         val ceiling = measurer.measure("0", muted).size.height / 2f

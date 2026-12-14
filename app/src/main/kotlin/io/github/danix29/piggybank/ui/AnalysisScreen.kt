@@ -73,12 +73,17 @@ fun MonthHeader(back: Int, onChange: (Int) -> Unit) {
 fun AnalysisScreen(state: UiState, onOpen: (Long) -> Unit) {
     var back by rememberSaveable { mutableIntStateOf(0) }
     val month = YearMonth.now().minusMonths(back.toLong())
-    val lines = state.lines
+    var accounts by rememberSaveable { mutableStateOf(emptySet<String>()) }
+    val lines = remember(state.lines, accounts) { if (accounts.isEmpty()) state.lines else state.lines.filter { it.accountId in accounts } }
 
     var detail by remember { mutableStateOf<Detail?>(null) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
         MonthHeader(back) { back = it }
+        if (state.shownAccounts.size > 1) {
+            Muted("Cuentas", Modifier.padding(top = 8.dp))
+            Choices(state.shownAccounts, null, { (if (it.id in accounts) "✓ " else "") + it.label }) { accounts = if (it.id in accounts) accounts - it.id else accounts + it.id }
+        }
         val totals = remember(lines, month) { dailyTotals(lines, month) }
         MonthCalendar(month, totals, state, onOpen)
 
@@ -122,7 +127,7 @@ fun AnalysisScreen(state: UiState, onOpen: (Long) -> Unit) {
         }
 
         var income by rememberSaveable { mutableStateOf(false) }
-        val origins = remember(state, month, income) { state.origins(month, income) }
+        val origins = remember(state, month, income, accounts) { state.origins(month, income, accounts) }
         FlowSwitch(income) { income = it }
         Section(if (income) "De dónde viene el dinero" else "Dónde más gastas") {
             if (origins.isEmpty()) Muted(if (income) "Sin ingresos este mes." else "Sin gastos este mes.")
@@ -136,6 +141,8 @@ fun AnalysisScreen(state: UiState, onOpen: (Long) -> Unit) {
             }
         }
         YearSection(month.year, lines)
+        AnalysisExtras(state, month, accounts, lines, onOpen)
+        ReportSection(state, month, lines)
     }
     detail?.let { DetailSheet(it, state, onOpen) { detail = null } }
 }

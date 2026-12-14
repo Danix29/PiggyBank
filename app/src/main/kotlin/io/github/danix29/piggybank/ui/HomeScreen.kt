@@ -28,12 +28,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.danix29.piggybank.Discreet
 import io.github.danix29.piggybank.R
+import io.github.danix29.piggybank.backup.AutoBackupPlan
+import io.github.danix29.piggybank.backup.BACKUP_LAST
 import io.github.danix29.piggybank.capture.NoticeListener
 import io.github.danix29.piggybank.core.MonthSummary
 import io.github.danix29.piggybank.core.Reason
 import io.github.danix29.piggybank.core.Silent
 import io.github.danix29.piggybank.core.dailyAllowance
 import io.github.danix29.piggybank.core.silentSources
+import io.github.danix29.piggybank.core.weeklyCardDue
+import io.github.danix29.piggybank.core.weeklyCardMonday
 import io.github.danix29.piggybank.data.EUR
 import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.estimateEuroMinor
@@ -78,6 +82,21 @@ fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> U
         ImportCard()
         SetupCard()
         SilentBanks(state)
+        if (back == 0) {
+            val today = LocalDate.now(state.zone)
+            val shown = state.appSettings["week.card"]?.toLongOrNull()?.let(LocalDate::ofEpochDay)
+            if (weeklyCardDue(today, shown)) WeeklyCard(state, today) { act { setSetting("week.card", weeklyCardMonday(today).toEpochDay().toString()) } }
+            val now = System.currentTimeMillis()
+            val last = state.appSettings[BACKUP_LAST]?.toLongOrNull() ?: 0L
+            val snoozed = state.appSettings["backup.snooze"]?.toLongOrNull() ?: 0L
+            if (now >= snoozed && AutoBackupPlan.reminderDue(now, last, state.movements.isNotEmpty())) {
+                Panel(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                    Text("Hace más de un mes que no guardas una copia de seguridad", fontWeight = FontWeight.Medium)
+                    Muted("Ajustes → Copia de seguridad. Puedes dejarla automática.")
+                    SecondaryButton("Recordármelo en una semana") { act { setSetting("backup.snooze", (now + 7 * 86_400_000L).toString()) } }
+                }
+            }
+        }
 
         if (state.reviews.isNotEmpty()) {
             Section("Por revisar (${state.reviews.size})") { state.reviews.take(5).forEach { ReviewCard(it, state, act, onOpen) } }

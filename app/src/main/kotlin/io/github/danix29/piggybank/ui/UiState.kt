@@ -137,8 +137,8 @@ data class UiState(
     }
 
     /** Where the money went or came from, largest first. */
-    fun origins(month: YearMonth, income: Boolean): List<Origin> =
-        flow(month, income).groupBy { merchantKey(it.concept) }.map { (key, all) ->
+    fun origins(month: YearMonth, income: Boolean, accounts: Set<String> = emptySet()): List<Origin> =
+        flow(month, income).filter { accounts.isEmpty() || it.accountId in accounts }.groupBy { merchantKey(it.concept) }.map { (key, all) ->
             Origin(if (key.isEmpty()) "Sin nombre" else all.first().concept, all.sumOf { if (income) it.amountMinor else -it.amountMinor }, all)
         }.sortedByDescending { it.total }
 }

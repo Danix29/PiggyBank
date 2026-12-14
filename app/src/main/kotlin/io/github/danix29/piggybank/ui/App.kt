@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import io.github.danix29.piggybank.Preferences
 import io.github.danix29.piggybank.R
 import io.github.danix29.piggybank.Request
+import io.github.danix29.piggybank.backup.AutoBackupRunner
+import io.github.danix29.piggybank.backup.BACKUP_LAST
 import io.github.danix29.piggybank.data.Ledger
 import io.github.danix29.piggybank.piggy
 import kotlinx.coroutines.launch
@@ -67,7 +69,7 @@ fun Root(state: UiState, preferences: Preferences, request: Request? = null, onA
     var news by rememberSaveable { mutableStateOf(app.settings.isNewVersion(io.github.danix29.piggybank.BuildConfig.VERSION_CODE)) }
     LaunchedEffect(request) {
         when (request) {
-            is Request.ReadStatement -> import.read(request.uri)
+            is Request.ReadStatement -> if (request.more.isEmpty()) import.read(request.uri) else import.readAll(listOfNotNull(request.uri) + request.more)
             Request.AddMovement -> adding = true
             null -> return@LaunchedEffect
         }
@@ -95,10 +97,20 @@ fun Root(state: UiState, preferences: Preferences, request: Request? = null, onA
             }
         }
     }
+    LaunchedEffect(import.undoable) {
+        val result = import.undoable ?: return@LaunchedEffect
+        import.consumeUndo()
+        val text = if (result.known == 0) "Añadidos ${result.added} movimientos." else "Añadidos ${result.added} movimientos. ${result.known} ya los tenías."
+        offer(text + if (result.unitsUpdated > 0) " Participaciones de ${result.unitsUpdated} fondos puestas." else "", "Deshacer") { undoImport(result.batch!!, result.before) }
+    }
     val loaded = state.accounts.isNotEmpty()
     // One point a day, only when the app is opened: nothing runs in the background.
     LaunchedEffect(loaded) {
         if (loaded) act { recordNetWorth(LocalDate.now(state.zone).toEpochDay(), state.netWorth - state.portfolio.valueMinor, state.portfolio.valueMinor) }
+    }
+    // The copy in the chosen folder is made when the app opens, never in the background.
+    LaunchedEffect(loaded) {
+        if (loaded) AutoBackupRunner(app, app.ledger).runIfDue(last = state.appSettings[BACKUP_LAST]?.toLongOrNull() ?: 0L)
     }
     CompositionLocalProvider(LocalUndoable provides remove, LocalOffer provides offer) {
     Scaffold(
@@ -134,7 +146,7 @@ fun Root(state: UiState, preferences: Preferences, request: Request? = null, onA
         }
     }
     if (news) WhatsNewSheet { news = false }
-    import.statement?.let { StatementSheet(it, state, onClose = import::discard, onImport = import::save) }
+    import.statement?.let { StatementSheet(it, state, import.waiting, onClose = import::discard, onImport = import::save) }
     state.movement(openId)?.let { MovementSheet(it, state, act, onClose = { openId = null }) }
     if (adding) MovementEditor(null, state, act, onClose = { adding = false })
     }

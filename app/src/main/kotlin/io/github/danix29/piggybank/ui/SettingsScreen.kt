@@ -208,7 +208,7 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
             )
         }
         SyncSection()
-        BackupSection()
+        BackupSection(state)
         Section("Estado de la app") {
             Line("Permisos, datos y limpieza", onClick = { showStatus = true })
             Line("Borrar todos los datos", "Deja la app como recién instalada", onClick = { wiping = true })

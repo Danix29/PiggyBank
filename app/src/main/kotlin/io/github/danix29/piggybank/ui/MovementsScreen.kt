@@ -69,6 +69,7 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
     var reviewing by rememberSaveable { mutableStateOf(false) }
     val others = remember(state) { state.movements.count { it.category == Category.OTHER && it.subcategory == null && !it.categoryByUser && !it.pending && !it.internal && it.amountMinor != 0L } }
     var action by rememberSaveable { mutableStateOf<BulkAction?>(null) }
+    val export = rememberCsvExport(state)
     val found = remember(state, filter) { state.filtered(filter, LocalDate.now(state.zone)) }
     // Only the first page is grouped and drawn. The next one is added when the end of the list comes into view.
     val shown = remember(found, limit) { found.take(limit) }
@@ -84,6 +85,7 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
                 Row {
                     TextButton(onClick = { transfer = true }) { Text("Nuevo traspaso") }
                     if (others > 0) TextButton(onClick = { reviewing = true }) { Text("Revisar «Otros» ($others)") }
+                    if (found.isNotEmpty()) TextButton(onClick = { export(if (filter.isActive) "PiggyBank filtro" else "PiggyBank movimientos", found) }) { Text("Exportar CSV") }
                 }
             }
             if (filter.isActive && found.isNotEmpty()) {

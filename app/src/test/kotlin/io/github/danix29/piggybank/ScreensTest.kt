@@ -153,7 +153,7 @@ class ScreensTest {
         shoot("settings-dark")
         compose.onNodeWithText("Alertas de saldo").performScrollTo()
         shoot("settings-accounts-dark")
-        compose.onNodeWithText("Importar extracto").assertIsEnabled()
+        compose.onNodeWithText("Importar extractos").assertIsEnabled()
         compose.onNodeWithText("Añadir cuenta").performScrollTo().performClick()
         compose.onNodeWithText("¿De qué app es?").assertExists()
         compose.onNodeWithText("Guardar copia").assertIsEnabled()
