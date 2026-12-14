@@ -83,6 +83,10 @@ data class MovementEntity(
     val subcategory: Long? = null,
     /** The debt this payment reduces. */
     val debtId: Long? = null,
+    /** Statement this row came from, so that import can be undone as a whole. */
+    val importBatch: String? = null,
+    /** Note typed in the workbook, kept apart from the one of the app so neither overwrites the other. */
+    @ColumnInfo(defaultValue = "") val excelNote: String = "",
 ) {
     val pending: Boolean get() = reviewOf != null || needsCheck || currency != EUR || provisional
     val internal: Boolean get() = transferId != null || category.internal || excluded
@@ -157,6 +161,8 @@ data class AccountEntity(
     val defaultCategory: Category? = null,
     /** An alert when the balance goes under it. */
     val minBalanceMinor: Long? = null,
+    /** Last characters of its account number, learned from a statement, to recognise the next one. */
+    val ibanTail: String? = null,
 )
 
 /**

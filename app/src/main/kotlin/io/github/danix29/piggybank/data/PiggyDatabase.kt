@@ -106,6 +106,7 @@ interface PiggyDao {
     @Upsert suspend fun putAccount(account: AccountEntity)
     @Query("DELETE FROM account WHERE id = :id") suspend fun deleteAccount(id: String)
     @Query("SELECT * FROM movement WHERE accountId = :id") suspend fun movementsOfAccount(id: String): List<MovementEntity>
+    @Query("SELECT * FROM movement WHERE importBatch = :batch") suspend fun movementsOfBatch(batch: String): List<MovementEntity>
     @Query("DELETE FROM recurring WHERE accountId = :id") suspend fun deleteRecurringOfAccount(id: String)
 
     /** Same rule as [balances], without loading the history. */
@@ -311,7 +312,7 @@ suspend fun PiggyDao.monthSpending(month: YearMonth, zone: ZoneId): Map<Category
         GoalEntity::class, WishEntity::class, DebtEntity::class, OwedEntity::class, TripEntity::class,
         NetWorthPointEntity::class, AssetEventEntity::class,
     ],
-    version = 6,
+    version = 7,
 )
 abstract class PiggyDatabase : RoomDatabase() {
     abstract fun dao(): PiggyDao
@@ -408,12 +409,20 @@ abstract class PiggyDatabase : RoomDatabase() {
             ).forEach(db::execSQL)
         }
 
+        val FROM_6_TO_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) = listOf(
+                "ALTER TABLE `movement` ADD COLUMN `importBatch` TEXT",
+                "ALTER TABLE `movement` ADD COLUMN `excelNote` TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE `account` ADD COLUMN `ibanTail` TEXT",
+            ).forEach(db::execSQL)
+        }
+
         fun open(context: Context): PiggyDatabase = build(context, "piggybank.db", 2, TimeUnit.MINUTES)
 
         /** SQLite frees its caches when nobody uses it and reopens by itself with the next notice. */
         @OptIn(ExperimentalRoomApi::class)
         fun build(context: Context, name: String, idle: Long, unit: TimeUnit): PiggyDatabase =
             Room.databaseBuilder(context, PiggyDatabase::class.java, name).addCallback(DefaultAccounts)
-                .addMigrations(FROM_1_TO_2, FROM_2_TO_3, FROM_3_TO_4, FROM_4_TO_5, FROM_5_TO_6).setAutoCloseTimeout(idle, unit).build()
+                .addMigrations(FROM_1_TO_2, FROM_2_TO_3, FROM_3_TO_4, FROM_4_TO_5, FROM_5_TO_6, FROM_6_TO_7).setAutoCloseTimeout(idle, unit).build()
     }
 }

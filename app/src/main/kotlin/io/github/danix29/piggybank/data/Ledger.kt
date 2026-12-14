@@ -82,7 +82,8 @@ sealed interface CategoryRef {
 const val MAX_CATEGORY_NAME = 24
 const val MAX_PLAN_NAME = 40
 
-data class StatementResult(val added: Int, val known: Int)
+/** [batch] names what was added, [before] is the account as it was if its balance changed, and [unitsUpdated] counts the funds whose units were set. */
+data class StatementResult(val added: Int, val known: Int, val batch: String? = null, val before: AccountEntity? = null, val unitsUpdated: Int = 0)
 
 /** Single writer of the ledger. Every public operation is one transaction. */
 class Ledger(
@@ -723,7 +724,8 @@ class Ledger(
      * statement twice adds nothing and two equal purchases stay as two.
      * With [updateBalance] the account takes the last balance, plus what was captured after the statement.
      */
-    suspend fun importStatement(accountId: String, statement: Statement, updateBalance: Boolean): StatementResult = db.withTransaction {
+    suspend fun importStatement(accountId: String, statement: Statement, updateBalance: Boolean, applyUnits: Boolean = false): StatementResult = db.withTransaction {
+        val batch = UUID.randomUUID().toString()
         val present = dao.movementsOfAccount(accountId).filter { it.currency == EUR && it.reviewOf == null }
             .groupByTo(HashMap(), { it.amountMinor }) { it to it.date(zone) }
         fun take(row: StatementRow, days: Long): MovementEntity? {
@@ -742,19 +744,68 @@ class Ledger(
             MovementEntity(
                 uid = UUID.randomUUID().toString(), amountMinor = row.amountMinor, concept = row.concept, kind = row.kind,
                 at = row.date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli(), accountId = accountId,
-                category = categorizer.categorize(row.concept, row.kind, row.amountMinor, accountId), fixed = true, imported = true,
+                category = categorizer.categorize(row.concept, row.kind, row.amountMinor, accountId), fixed = true, imported = true, importBatch = batch,
             ).let { it.copy(assetId = findAsset(it)) }
         }
         dao.addMovements(new)
         new.forEach { recount(null, it) }
         enqueue(new)
         val last = statement.lastBalance
-        if (updateBalance && last != null) {
+        var before: AccountEntity? = null
+        val account = dao.accounts().find { it.id == accountId }
+        if (updateBalance && last != null && account != null) {
             val later = present.values.flatten().filter { (movement, day) -> !movement.imported && !movement.pending && day >= statement.rows.last().date }
-            dao.accounts().find { it.id == accountId }
-                ?.let { dao.putAccount(it.copy(openingMinor = last + later.sumOf { (movement, _) -> movement.amountMinor }, openingAt = now())) }
+            before = account
+            dao.putAccount(account.copy(openingMinor = last + later.sumOf { (movement, _) -> movement.amountMinor }, openingAt = now()))
         }
-        StatementResult(added = unmatched.size, known = statement.rows.size - unmatched.size)
+        // The next statement of this account is then recognised by its number.
+        dao.accounts().find { it.id == accountId }?.let { current ->
+            if (statement.accountTail != null && current.ibanTail != statement.accountTail) dao.putAccount(current.copy(ibanTail = statement.accountTail))
+        }
+        val updated = if (applyUnits && unmatched.isNotEmpty()) applyPositions(statement.copy(rows = unmatched).positions) else 0
+        StatementResult(added = unmatched.size, known = statement.rows.size - unmatched.size, batch = batch.takeIf { unmatched.isNotEmpty() }, before = before, unitsUpdated = updated)
+    }.also { onChange() }
+
+    /** Units bought or sold, exact, for the funds the statement names by ISIN. Only rows that were not there yet get here. */
+    private suspend fun applyPositions(positions: Map<String, Double>): Int {
+        var updated = 0
+        dao.assets().filter { it.isin != null && positions.containsKey(it.isin) }.forEach { asset ->
+            val units = (asset.units + positions.getValue(asset.isin!!)).coerceAtLeast(0.0)
+            dao.updateAsset(asset.copy(units = units, unitsEstimated = false, unitsAt = now()))
+            updated++
+        }
+        return updated
+    }
+
+    /** Removes what a statement added. With [before] the balance goes back to what it was. */
+    suspend fun undoImport(batch: String, before: AccountEntity? = null): Int = db.withTransaction {
+        val all = dao.movementsOfBatch(batch)
+        all.forEach { dropMovement(it.id) }
+        before?.let { old -> dao.accounts().find { it.id == old.id }?.let { dao.putAccount(it.copy(openingMinor = old.openingMinor, openingAt = old.openingAt)) } }
+        all.size
+    }.also { onChange() }
+
+    /** Adds the movements and accounts of a copy that this phone does not have yet. What is already here is left as it is. */
+    suspend fun mergeBackup(snapshot: Snapshot): Int = db.withTransaction {
+        val have = dao.movements().mapTo(HashSet()) { it.uid }
+        val accounts = dao.accounts().mapTo(HashSet()) { it.id }
+        snapshot.accounts.filter { it.id !in accounts }.forEach { dao.putAccount(it) }
+        val splits = snapshot.splits.groupBy { it.movementId }
+        val tags = snapshot.tags.groupBy { it.movementId }
+        val added = mutableListOf<MovementEntity>()
+        snapshot.movements.filter { it.uid !in have }.forEach { m ->
+            // References to other rows of the copy would point at something else here.
+            val clean = m.copy(
+                id = 0, transferId = null, reviewOf = null, refundOf = null, assetId = null, debtId = null, receipt = null, subcategory = null,
+                recurringId = null,
+            )
+            val id = dao.addMovement(clean)
+            splits[m.id]?.let { dao.addSplits(it.map { s -> s.copy(id = 0, movementId = id) }) }
+            tags[m.id]?.let { dao.addTags(it.map { t -> t.copy(movementId = id) }) }
+            added += clean.copy(id = id)
+        }
+        enqueue(added.filter { !it.fromPc })
+        added.size
     }.also { onChange() }
 
     suspend fun setBalance(accountId: String, minor: Long?) = change {

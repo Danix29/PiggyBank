@@ -91,8 +91,8 @@ class StatementImportTest {
     @Test fun `a year of movements goes in quickly and each one once`() = runBlocking {
         val rows = (0 until 4_000).map { row(-100L - it % 50, day.minusDays(it % 365L)) }.sortedBy { it.date }
         val year = Statement(rows, consistent = true)
-        assertEquals(StatementResult(4_000, 0), ledger.importStatement("santander", year, updateBalance = false))
-        assertEquals(StatementResult(0, 4_000), ledger.importStatement("santander", year, updateBalance = false))
+        assertEquals(StatementResult(4_000, 0), ledger.importStatement("santander", year, updateBalance = false).copy(batch = null))
+        assertEquals(StatementResult(0, 4_000), ledger.importStatement("santander", year, updateBalance = false).copy(batch = null))
         assertEquals(4_000, dao.outbox(5_000).map { it.changedAt }.toSet().size)
     }
 
@@ -109,9 +109,9 @@ class StatementImportTest {
 
     @Test fun `importing twice or overlapping periods adds nothing twice`() = runBlocking {
         val first = statement(row(-100), row(-100), row(-250, day.minusDays(1)))
-        assertEquals(StatementResult(added = 3, known = 0), ledger.importStatement("santander", first, updateBalance = false))
-        assertEquals(StatementResult(added = 0, known = 3), ledger.importStatement("santander", first, updateBalance = false))
-        assertEquals(StatementResult(added = 1, known = 2), ledger.importStatement("santander", statement(row(-100), row(-100), row(-100)), updateBalance = false))
+        assertEquals(StatementResult(added = 3, known = 0), ledger.importStatement("santander", first, updateBalance = false).copy(batch = null))
+        assertEquals(StatementResult(added = 0, known = 3), ledger.importStatement("santander", first, updateBalance = false).copy(batch = null))
+        assertEquals(StatementResult(added = 1, known = 2), ledger.importStatement("santander", statement(row(-100), row(-100), row(-100)), updateBalance = false).copy(batch = null))
         assertEquals("another account is another story", 1, ledger.importStatement("b100", statement(row(-100)), updateBalance = false).added)
     }
 
@@ -119,13 +119,13 @@ class StatementImportTest {
         capture("1,00", at(day.minusDays(3), 10))
         capture("2,00", at(day.minusDays(4), 10))
         val result = ledger.importStatement("santander", statement(row(-100), row(-200)), updateBalance = false)
-        assertEquals(StatementResult(added = 1, known = 1), result)
+        assertEquals(StatementResult(added = 1, known = 1), result.copy(batch = null))
     }
 
     @Test fun `same amount on close days keeps each payment in its place`() = runBlocking {
         capture("1,00", at(day, 10))
         val result = ledger.importStatement("santander", statement(row(-100, day.minusDays(1)), row(-100, day)), updateBalance = false)
-        assertEquals(StatementResult(added = 1, known = 1), result)
+        assertEquals(StatementResult(added = 1, known = 1), result.copy(batch = null))
         assertEquals(listOf(day.minusDays(1), day), dao.movements().map { it.date(zone) }.sorted())
     }
 

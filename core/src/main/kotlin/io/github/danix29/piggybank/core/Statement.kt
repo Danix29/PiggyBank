@@ -4,7 +4,13 @@ import java.math.BigDecimal
 import java.time.LocalDate
 import kotlin.math.abs
 
-data class StatementRow(val date: LocalDate, val concept: String, val kind: Kind, val amountMinor: Long, val balanceMinor: Long? = null)
+data class StatementRow(
+    val date: LocalDate, val concept: String, val kind: Kind, val amountMinor: Long, val balanceMinor: Long? = null,
+    /** Security the row is about, when a broker names it. */
+    val isin: String? = null,
+    /** Exact units bought or sold, always positive. */
+    val units: Double? = null,
+)
 
 /** Movements of one account in euros, oldest first. */
 data class Statement(
@@ -13,8 +19,23 @@ data class Statement(
     val consistent: Boolean,
     /** Rows in other currencies or not completed. */
     val skipped: Int = 0,
+    /** Last four characters of the account number the statement says it belongs to. */
+    val accountTail: String? = null,
+    /** The layout it was recognised as: Revolut, Trade Republic or nothing in particular. */
+    val profile: String? = null,
 ) {
     val lastBalance: Long? get() = rows.last().balanceMinor
+
+    /** Units the statement says were bought (positive) or sold (negative) of each security. */
+    val positions: Map<String, Double> get() = rows.filter { it.isin != null && it.units != null }
+        .groupBy { it.isin!! }.mapValues { (_, l) -> l.sumOf { if (it.amountMinor < 0) it.units!! else -it.units!! } }
+}
+
+/** Check digit of an ISIN given its first eleven characters (Luhn over the letters turned into numbers). */
+fun isinCheckDigit(body: String): Int {
+    val digits = body.uppercase().flatMap { c -> if (c.isLetter()) (c - 'A' + 10).toString().toList() else listOf(c) }.map { it - '0' }
+    val sum = digits.reversed().mapIndexed { i, d -> if (i % 2 == 0) (d * 2).let { it / 10 + it % 10 } else d }.sum()
+    return (10 - sum % 10) % 10
 }
 
 /** Reads statements by what their columns say, not by bank, so a new bank usually needs no changes. */
@@ -42,7 +63,10 @@ object StatementParser {
         val balance = find("saldo", "balance")
         val currency = find("divisa", "currency", "moneda")
         val state = find("state", "estado")
-        val fee = find("fee")
+        val fee = find("fee", "comision", "comisiones")
+        val tax = find("tax", "impuesto", "impuestos")
+        val shares = find("shares", "participaciones", "acciones", "cantidad de titulos")
+        val isin = find("isin", "symbol")
         val complete get() = date != null && concept != null && (amount != null || (charge != null && deposit != null))
     }
 
@@ -64,9 +88,15 @@ object StatementParser {
                 if (foreign || unfinished) skipped++
                 return@mapNotNull null
             }
-            row(date, cell(columns.concept), cell(columns.detail), amount - abs(minorOf(cell(columns.fee)) ?: 0), minorOf(cell(columns.balance)))
+            val costs = abs(minorOf(cell(columns.fee)) ?: 0) + abs(minorOf(cell(columns.tax)) ?: 0)
+            row(date, cell(columns.concept), cell(columns.detail), amount - costs, minorOf(cell(columns.balance)), cell(columns.isin), cell(columns.shares))
         }
-        return statement(rows, skipped)
+        val profile = when {
+            columns.tax != null && columns.shares != null -> "trade-republic"
+            columns.otherDate != null && columns.fee != null -> "revolut"
+            else -> null
+        }
+        return statement(rows, skipped)?.copy(accountTail = ibanTail(text), profile = profile)
     }
 
     private fun deposited(charge: Long?, deposit: Long?): Long? =
@@ -107,8 +137,35 @@ object StatementParser {
     private val endsWithMoney = Regex("($MONEY)$")
     private val specialSpaces = Regex("[\u00a0\u202f\u2007]")
 
+    private const val WRAPPED_LINES = 3
+
+    /** Some banks break a long concept over two or three lines and print the amounts on the last one. */
+    internal fun joinWrapped(lines: List<String>): List<String> {
+        val joined = mutableListOf<String>()
+        var open: String? = null
+        var added = 0
+        for (raw in lines) {
+            val line = raw.replace(specialSpaces, " ").trim()
+            val current = open
+            if (current != null && !startsWithDate.containsMatchIn(line) && added < WRAPPED_LINES) {
+                val merged = "$current $line"
+                added++
+                if (endsWithMoney.containsMatchIn(line)) { joined += merged; open = null } else open = merged
+            } else {
+                open = null
+                if (startsWithDate.containsMatchIn(line) && !endsWithMoney.containsMatchIn(line) && line.length <= MAX_LINE) { open = line; added = 0 } else joined += line
+            }
+        }
+        return joined
+    }
+
+    private val ibanRegex = Regex("""\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){4,7}(?:[ ]?[A-Z0-9]{1,3})?\b""")
+
+    /** The last four characters of the first account number found in the text, if any. */
+    fun ibanTail(text: String): String? = ibanRegex.find(text.take(20_000))?.value?.replace(" ", "")?.takeLast(4)
+
     fun fromLines(lines: List<String>): Statement? = statement(
-        lines.asSequence().filter { it.length <= MAX_LINE }.mapNotNull { line ->
+        joinWrapped(lines).asSequence().filter { it.length <= MAX_LINE }.mapNotNull { line ->
             val text = line.replace(specialSpaces, " ").trim()
             val start = startsWithDate.find(text) ?: return@mapNotNull null
             val date = dateOf(start.groupValues[1]) ?: return@mapNotNull null
@@ -121,7 +178,7 @@ object StatementParser {
             row(date, rest, "", amount, before?.let { minorOf(last.value) })
         }.take(MAX_ROWS).toList(),
         skipped = 0,
-    )
+    )?.copy(accountTail = ibanTail(lines.take(60).joinToString("\n")))
 
     // ---------- common
 
@@ -150,9 +207,22 @@ object StatementParser {
         if (change != null && abs(change) == abs(row.amountMinor)) row.copy(amountMinor = change) else row
     }
 
-    private fun row(date: LocalDate, concept: String, detail: String, amount: Long, balance: Long?): StatementRow {
+    private val unitsWord = Regex("""(?i)(\d{1,7}(?:[.,]\d{1,6})?)\s*(?:participaciones|part\.?|acciones|shares|uds\.?|titulos)""")
+
+    private fun row(date: LocalDate, concept: String, detail: String, amount: Long, balance: Long?, isinCell: String = "", unitsCell: String = ""): StatementRow {
         val kind = kindOf("$concept $detail".folded())
-        return StatementRow(date, clean(concept, kind, amount > 0).ifEmpty { clean(detail, kind, amount > 0) }, kind, amount, balance)
+        val text = "$concept $detail $isinCell"
+        val isin = findIsin(text)
+        val units = (unitsCell.takeIf { it.isNotBlank() } ?: unitsWord.find(text)?.groupValues?.get(1))?.let(::decimalOf)?.takeIf { it > 0 }
+        return StatementRow(date, clean(concept, kind, amount > 0).ifEmpty { clean(detail, kind, amount > 0) }, kind, amount, balance, isin, if (isin == null) null else units)
+    }
+
+    /** "1.234,567" and "1,234.567" both mean a bit more than a thousand. */
+    private fun decimalOf(text: String): Double? {
+        val t = text.trim().filter { it.isDigit() || it == '.' || it == ',' || it == '-' }
+        val separator = t.lastIndexOfAny(charArrayOf('.', ','))
+        val whole = if (separator < 0) t else t.take(separator).filter { it.isDigit() || it == '-' } + "." + t.drop(separator + 1)
+        return whole.toDoubleOrNull()?.let { kotlin.math.abs(it) }
     }
 
     private val transferWords = Regex("transferencia|traspaso|nomina")

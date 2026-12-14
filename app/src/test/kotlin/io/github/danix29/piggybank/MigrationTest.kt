@@ -59,6 +59,18 @@ class MigrationTest {
         }
     }
 
+    @Test fun `version 6 keeps its movements and gains the import batch, the note of the workbook and the account number`() = runBlocking {
+        create("six.db", 6) {
+            execSQL("INSERT INTO account (id, label, openingAt) VALUES ('b100', 'B100', 0)")
+            execSQL("INSERT INTO movement (id, uid, amountMinor, currency, concept, kind, at, accountId, category, categoryByUser, fixed, needsCheck, imported, note, excluded, provisional) VALUES (1, 'u1', -500, 'EUR', 'Tienda', 'CARD', 1000, 'b100', 'OTHER', 0, 0, 0, 0, 'hola', 0, 0)")
+        }
+        val db = PiggyDatabase.build(context, "six.db", 1, TimeUnit.MINUTES)
+        val movement = db.dao().movements().single()
+        assertEquals(listOf("hola", "", null), listOf(movement.note, movement.excelNote, movement.importBatch))
+        assertNull(db.dao().accounts().first().ibanTail)
+        db.close()
+    }
+
     @Test fun `version 5 keeps its recurring payments and gains the history of the net worth`() = runBlocking {
         create("five.db", 5) {
             execSQL("INSERT INTO recurring (id, name, amountMinor, accountId, category, frequency, anchorDay, nextDueDay) VALUES (2, 'Aporte', 5000, 'b100', 'OTHER', 'MONTHLY', 5, 20000)")
