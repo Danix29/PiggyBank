@@ -47,15 +47,17 @@ fun StatusSheet(onClose: () -> Unit) {
     LaunchedEffect(changes) { status = app.status() }
 
     @Composable
-    fun check(title: String, on: Boolean) =
-        Line(title, value = if (on) "Activo" else "Falta", valueColor = if (on) MaterialTheme.colorScheme.onSurfaceVariant else LocalMoneyColors.current.warning)
+    fun check(title: String, on: Boolean, fix: () -> Unit) = Line(
+        title, if (on) null else "Toca para arreglarlo", if (on) "Activo" else "Falta",
+        if (on) MaterialTheme.colorScheme.onSurfaceVariant else LocalMoneyColors.current.warning, onClick = fix,
+    )
 
     Sheet(onClose) {
         Text("Estado de la app", style = MaterialTheme.typography.titleLarge)
         Column {
-            check("Leer los avisos del banco", NoticeListener.isAllowed(app))
-            check("Enviarte alertas", app.alerts.canNotify())
-            check("Funcionar en segundo plano", app.isUnrestricted())
+            check("Leer los avisos del banco", NoticeListener.isAllowed(app)) { app.openListenerSettings() }
+            check("Enviarte alertas", app.alerts.canNotify()) { app.openNotificationSettings() }
+            check("Funcionar en segundo plano", app.isUnrestricted()) { app.openBatterySettings() }
         }
         val now = status
         Column {

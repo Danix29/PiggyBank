@@ -104,6 +104,10 @@ data class ImportFile(
     companion object {
         const val NAME = "piggybank-import.json"
         const val MAX_BYTES = 10L * 1024 * 1024
+        private const val MAX_AGE = 24 * 3_600_000L
+
+        /** A file left behind for more than a day is forgotten. It holds personal data and should not wait on the phone. */
+        fun isStale(file: File, now: Long): Boolean = now - file.lastModified() > MAX_AGE
         private val json = Json { ignoreUnknownKeys = true }
         private val uidPattern = Regex("[A-Za-z0-9][A-Za-z0-9-]{0,63}")
 

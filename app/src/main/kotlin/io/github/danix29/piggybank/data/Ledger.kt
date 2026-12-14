@@ -542,6 +542,16 @@ class Ledger(
         return dao.purgeNotices(before)
     }
 
+    /** Everything the user has typed or the app has read goes, and the accounts of the banks are back as on the first day. */
+    suspend fun wipe() = db.withTransaction {
+        dao.clearMovements(); dao.clearParts(); dao.clearAccounts(); dao.clearRules(); dao.clearAliases(); dao.clearBudgets(); dao.clearRecurring()
+        dao.clearDismissed(); dao.clearAssets(); dao.clearAssetRules(); dao.clearNotices(); dao.clearOutbox(); dao.clearSentAlerts()
+        dao.restoreAccounts(PiggyDatabase.DefaultAccounts.all)
+        hints?.hasPendingNotices = false
+        hints?.hasPendingOutbox = false
+        hints?.hasPlans = false
+    }
+
     suspend fun snapshot(): Snapshot = db.withTransaction {
         Snapshot(
             accounts = dao.accounts(), movements = dao.movements(), parts = dao.allParts().map { it.copy(noticeId = 0) }, rules = dao.rules(), aliases = dao.aliases(),

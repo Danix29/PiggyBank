@@ -55,6 +55,9 @@ class BridgeStore(context: Context) {
         get() = store.getBoolean("gzip", true)
         set(value) = store.edit { putBoolean("gzip", value) }
 
+    /** The pairing is forgotten. The key stays in the phone, but without the data nobody can read anything with it. */
+    fun clear() = store.edit { clear() }
+
     fun markSuccess() = store.edit { putLong("lastSuccess", System.currentTimeMillis()) }
 
     private fun key(): SecretKey {

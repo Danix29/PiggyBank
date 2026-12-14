@@ -15,6 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -23,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.danix29.piggybank.alerts.DailyCheckWorker
+import io.github.danix29.piggybank.ui.LocalConfirm
 import io.github.danix29.piggybank.ui.LockScreen
 import io.github.danix29.piggybank.ui.PiggyTheme
 import io.github.danix29.piggybank.ui.Root
@@ -34,7 +36,8 @@ import io.github.danix29.piggybank.update.UpdateState
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-private const val LOCK_AFTER = 60_000L
+/** Even without a wait to relock, a screen kept forever is memory the phone could have back. */
+private const val MIN_RELEASE = 10_000L
 private const val ANSWERED = "answered"
 private const val AUTHENTICATORS = BIOMETRIC_STRONG or DEVICE_CREDENTIAL
 
@@ -80,7 +83,9 @@ class MainActivity : ComponentActivity() {
                 } else {
                     val flow = remember { observeUi(piggy.database.dao(), piggy.settings.preferences.map { it.sources }) }
                     val state by flow.collectAsStateWithLifecycle(initialValue = UiState())
-                    Root(state, preferences, request, onAnswered = { request = null })
+                    CompositionLocalProvider(LocalConfirm provides ::confirm) {
+                        Root(state, preferences, request, onAnswered = { request = null })
+                    }
                 }
             }
         }
@@ -104,7 +109,7 @@ class MainActivity : ComponentActivity() {
         openedAt = SystemClock.elapsedRealtime()
         // Here and not in onCreate: an app kept in memory is reopened without being created again.
         piggy.updater.checkOnOpen()
-        if (leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > LOCK_AFTER) unlocked = false
+        if (leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > lockMillis()) unlocked = false
         if (piggy.settings.preferences.value.lock && !unlocked) unlock()
     }
 
@@ -116,12 +121,26 @@ class MainActivity : ComponentActivity() {
         prompt = null
         prompting = false
         // It would come back locked and empty anyway, and a kept screen is most of the memory of a process that never ends.
-        if (piggy.settings.preferences.value.lock) handler.postDelayed(release, LOCK_AFTER)
+        if (piggy.settings.preferences.value.lock && lockMillis() != Long.MAX_VALUE) handler.postDelayed(release, lockMillis().coerceAtLeast(MIN_RELEASE))
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(release)
         super.onDestroy()
+    }
+
+    private fun lockMillis(): Long = piggy.settings.preferences.value.lockAfterSec.let { if (it == Preferences.NEVER) Long.MAX_VALUE else it * 1_000L }
+
+    /** One more fingerprint for what cannot be undone. A cancelled prompt just does nothing. */
+    private fun confirm(title: String, onSuccess: () -> Unit) {
+        val available = getSystemService(BiometricManager::class.java).canAuthenticate(AUTHENTICATORS)
+        if (available != BiometricManager.BIOMETRIC_SUCCESS) return onSuccess()
+        BiometricPrompt.Builder(this).setTitle(title).setAllowedAuthenticators(AUTHENTICATORS).build().authenticate(
+            CancellationSignal(), mainExecutor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
+            },
+        )
     }
 
     private fun unlock() {
