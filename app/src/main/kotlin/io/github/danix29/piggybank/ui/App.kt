@@ -112,7 +112,7 @@ fun Root(state: UiState, preferences: Preferences, request: Request? = null, onA
         Box(Modifier.fillMaxSize().padding(padding)) {
             if (investing) InvestmentsScreen(state, prices, act, onClose = { investing = false }) else when (tab) {
                 Tab.HOME -> HomeScreen(state, act, onOpen = { openId = it }, onPlan = { tab = Tab.PLANNING }, onInvest = { investing = true })
-                Tab.MOVEMENTS -> MovementsScreen(state, onOpen = { openId = it })
+                Tab.MOVEMENTS -> MovementsScreen(state, act, onOpen = { openId = it })
                 Tab.ANALYSIS -> AnalysisScreen(state, onOpen = { openId = it })
                 Tab.PLANNING -> PlanningScreen(state, act)
                 Tab.SETTINGS -> SettingsScreen(state, preferences, act, import, onInvest = { investing = true })

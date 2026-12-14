@@ -155,6 +155,9 @@ private fun ReviewCard(movement: MovementEntity, state: UiState, act: Act, onOpe
             Text("¿Es el mismo pago?", fontWeight = FontWeight.Medium)
             Text(describe(other))
             Text(describe(movement))
+            if (movement.reviewReason == Reason.DIFFERENT_AMOUNT && other.currency == movement.currency) {
+                Text("Difieren en ${formatMoney(kotlin.math.abs(other.amountMinor - movement.amountMinor), movement.currency)}", color = LocalMoneyColors.current.warning)
+            }
             Muted(
                 when (movement.reviewReason) {
                     Reason.LATE -> "Mismo importe, pero llegaron con mucha diferencia de tiempo."

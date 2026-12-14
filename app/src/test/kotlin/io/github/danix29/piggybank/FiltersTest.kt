@@ -9,6 +9,7 @@ import io.github.danix29.piggybank.data.RecurringEntity
 import io.github.danix29.piggybank.ui.Direction
 import io.github.danix29.piggybank.ui.Filter
 import io.github.danix29.piggybank.ui.Period
+import io.github.danix29.piggybank.ui.Sort
 import io.github.danix29.piggybank.ui.UiState
 import io.github.danix29.piggybank.ui.filtered
 import io.github.danix29.piggybank.ui.noonOf
@@ -79,5 +80,26 @@ class FiltersTest {
         ).forecast(day)
         assertEquals(4_000L, month.upcoming)
         assertEquals(60_000L + 31_000 + 4_000, month.total)
+    }
+
+    @Test fun `tags, amounts, dates and order`() {
+        val tagged = state.copy(tags = mapOf(1L to setOf("japón"), 7L to setOf("japón", "coche")))
+        assertEquals(listOf(1L, 7L), tagged.filtered(Filter(tag = "japón"), today).map { it.id })
+        assertEquals("tags are found by typing too", listOf(7L), tagged.filtered(Filter(query = "coche"), today).map { it.id })
+        assertEquals(listOf(1L, 2, 3, 5, 6), state.filtered(Filter(minMinor = 700), today).map { it.id }.sorted())
+        assertEquals(listOf(4L, 7L), state.filtered(Filter(maxMinor = 400), today).map { it.id }.sorted())
+        assertEquals(listOf(1L, 3L), state.filtered(Filter(minMinor = 1_000, maxMinor = 2_000), today).map { it.id }.sorted())
+        assertEquals(listOf(3L), state.filtered(Filter(from = today.minusMonths(1), to = today.minusMonths(1)), today).map { it.id })
+        assertEquals(listOf(7L), state.filtered(Filter(to = today.minusMonths(2)), today).map { it.id })
+        assertEquals(listOf(2L, 3L, 1L), state.filtered(Filter(sort = Sort.AMOUNT), today).take(3).map { it.id })
+        assertEquals("by shop", state.filtered(Filter(sort = Sort.SHOP), today).map { it.concept }.let { it == it.sortedBy { c -> c.lowercase() } }, true)
+        assertTrue(Filter(sort = Sort.SHOP).isActive && Filter(minMinor = 1).isActive && !Filter().isActive)
+    }
+
+    @Test fun `holds are not questions and show in the hold filter only as pending`() {
+        val hold = movement(9, -5_000).copy(provisional = true)
+        val withHold = state.copy(movements = state.movements + hold)
+        assertFalse(9L in withHold.filtered(Filter(direction = Direction.REVIEW), today).map { it.id })
+        assertTrue(9L in withHold.filtered(Filter(direction = Direction.EXPENSES), today).map { it.id })
     }
 }

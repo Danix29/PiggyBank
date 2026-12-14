@@ -4,6 +4,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -127,10 +128,12 @@ fun DetailSheet(detail: Detail, state: UiState, onOpen: (Long) -> Unit, onClose:
 }
 
 @Composable
-fun MovementRow(movement: MovementEntity, state: UiState, showDate: Boolean = false, onClick: () -> Unit) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+fun MovementRow(movement: MovementEntity, state: UiState, showDate: Boolean = false, selected: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val positive = movement.amountMinor > 0 && !movement.internal
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 56.dp).padding(vertical = 8.dp),
+        Modifier.fillMaxWidth().then(if (selected) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier)
+            .combinedClickable(onLongClick = onLongClick, onClick = onClick).heightIn(min = 56.dp).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(movement.category.icon, Modifier.width(36.dp), style = MaterialTheme.typography.titleMedium)
@@ -140,7 +143,8 @@ fun MovementRow(movement: MovementEntity, state: UiState, showDate: Boolean = fa
                 state.accountLabel(movement.accountId),
                 if (showDate) movement.date(state.zone).short() else null,
                 if (movement.transferId != null) "Traspaso" else movement.category.label,
-                if (movement.pending) "Por revisar" else null,
+                if (movement.provisional) "Retención" else if (movement.pending) "Por revisar" else null,
+                if (movement.excluded) "Fuera de estadísticas" else null,
                 movement.note.ifEmpty { null },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -148,7 +152,7 @@ fun MovementRow(movement: MovementEntity, state: UiState, showDate: Boolean = fa
                 Text(
                 details.joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (movement.pending) LocalMoneyColors.current.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (movement.pending && !movement.provisional) LocalMoneyColors.current.warning else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

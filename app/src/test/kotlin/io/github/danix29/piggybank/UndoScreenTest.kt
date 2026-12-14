@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.ui.PiggyTheme
@@ -38,8 +39,9 @@ class UndoScreenTest {
         compose.onNodeWithText("Historial").performClick()
         compose.waitUntil(5_000) { runCatching { compose.onNodeWithText("Prueba deshacer").assertExists() }.isSuccess }
         compose.onNodeWithText("Prueba deshacer").performClick()
-        compose.onNodeWithText("Borrar").performClick()
-        compose.onNodeWithText("Toca otra vez para borrar").performClick()
+        // The sheet has grown, so the button may be below the visible part.
+        compose.onNodeWithText("Borrar").performScrollTo().performClick()
+        compose.onNodeWithText("Toca otra vez para borrar").performScrollTo().performClick()
         compose.waitUntil(5_000) { runCatching { compose.onNodeWithText("Deshacer").assertExists() }.isSuccess }
         assertEquals(0, runBlocking { app.database.dao().movements().size })
         compose.onNodeWithText("Deshacer").performClick()
