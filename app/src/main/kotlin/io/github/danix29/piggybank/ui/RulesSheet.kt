@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.danix29.piggybank.core.Category
+import io.github.danix29.piggybank.data.CategoryRef
 import io.github.danix29.piggybank.data.RuleEntity
 import io.github.danix29.piggybank.data.followersOf
 import io.github.danix29.piggybank.piggy
@@ -38,6 +39,8 @@ fun RulesSheet(state: UiState, act: Act, onClose: () -> Unit) {
     val aliases by remember(dao) { dao.observeAliases() }.collectAsStateWithLifecycle(emptyList())
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
+    var writing by rememberSaveable { mutableStateOf(false) }
+    if (writing) return AdvancedRuleEditor(state, act) { writing = false }
 
     rules.find { it.merchantKey == editing }?.let { return RuleEditor(it, rules, state, act) { editing = null } }
     Sheet(onClose) {
@@ -48,6 +51,25 @@ fun RulesSheet(state: UiState, act: Act, onClose: () -> Unit) {
         Column {
             rules.filter { wanted in it.merchantKey || wanted in it.category.label.lowercase() }.forEach { rule ->
                 Line(rule.merchantKey.asName(), "${rule.category.icon} ${rule.category.label}", onClick = { editing = rule.merchantKey })
+            }
+        }
+        Text("Mis reglas", fontWeight = FontWeight.Medium)
+        if (state.advancedRules.isEmpty()) Muted("Las reglas que escribas a mano, con el importe o la cuenta, aparecerán aquí.")
+        state.advancedRules.forEach { rule ->
+            Panel {
+                Text(describeRule(rule.toCore(), state).ifEmpty { "Sin condiciones" })
+                Muted("→ ${labelOf(rule.customId?.let { CategoryRef.Custom(it) } ?: CategoryRef.Builtin(rule.category), state)}")
+                TextButton(onClick = { act { deleteAdvancedRule(rule.id) } }) { Text("Borrar regla") }
+            }
+        }
+        SecondaryButton("Nueva regla") { writing = true }
+        if (state.shopNames.isNotEmpty()) {
+            Text("Nombres de comercio", fontWeight = FontWeight.Medium)
+            state.shopNames.forEach { (key, display) ->
+                Panel {
+                    Text("${key.asName()} se ve como «$display»")
+                    TextButton(onClick = { act { renameShop(key, null) } }) { Text("Volver al original") }
+                }
             }
         }
         if (aliases.isNotEmpty()) {

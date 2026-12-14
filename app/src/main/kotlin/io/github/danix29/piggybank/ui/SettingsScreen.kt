@@ -56,6 +56,7 @@ import io.github.danix29.piggybank.R
 import io.github.danix29.piggybank.ThemeMode
 import io.github.danix29.piggybank.capture.NoticeListener
 import io.github.danix29.piggybank.core.AmountParser
+import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.core.Templates
 import io.github.danix29.piggybank.data.AccountEntity
@@ -139,6 +140,7 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
     var wiping by rememberSaveable { mutableStateOf(false) }
     var showStatus by rememberSaveable { mutableStateOf(false) }
     var showRules by rememberSaveable { mutableStateOf(false) }
+    var showCategories by rememberSaveable { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 8.dp)) {
         Section("Tema") { ThemeSlider(preferences.theme) { mode -> settings.change { it.copy(theme = mode) } } }
@@ -191,8 +193,12 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
                 settings.change { it.copy(hideAmountsInAlerts = on) }
             }
         }
+        Section("Categorías") {
+            val own = state.customCategories.size
+            Line("Mis categorías", if (own == 0) "Crea las tuyas o fusiona dos" else if (own == 1) "1 categoría propia" else "$own categorías propias", onClick = { showCategories = true })
+        }
         Section("Reglas y comercios") {
-            Line("Lo que he aprendido", "Categorías de cada comercio y nombres unidos", onClick = { showRules = true })
+            Line("Reglas y lo que he aprendido", "Tus reglas, los nombres de comercio y lo aprendido", onClick = { showRules = true })
         }
         val unrecognized = state.unread.count { it.status == NoticeStatus.UNRECOGNIZED }
         Section("Avisos no usados") {
@@ -218,6 +224,7 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
     if (adding) AccountEditor(null, state, act) { adding = false }
     if (wiping) WipeSheet { wiping = false }
     if (showStatus) StatusSheet { showStatus = false }
+    if (showCategories) CategoriesSheet(state, act) { showCategories = false }
     if (showRules) RulesSheet(state, act) { showRules = false }
     if (showUnread) UnreadSheet(state, act) { showUnread = false }
 }
@@ -403,6 +410,8 @@ private fun AccountEditor(account: AccountEntity?, state: UiState, act: Act, onC
     var text by rememberSaveable { mutableStateOf(initial) }
     var negative by rememberSaveable { mutableStateOf((current ?: 0) < 0) }
     var removing by rememberSaveable { mutableStateOf(false) }
+    var fallback by rememberSaveable { mutableStateOf(account?.defaultCategory) }
+    var low by rememberSaveable { mutableStateOf(account?.minBalanceMinor?.let(::typed).orEmpty()) }
     val minor = parseTypedAmount(text)?.let { if (negative) -it else it }
     val nameError = accountNameError(name, account?.id, state.accounts)
 
@@ -419,13 +428,23 @@ private fun AccountEditor(account: AccountEntity?, state: UiState, act: Act, onC
         AmountField(text, "Saldo actual") { text = it }
         Toggle("Saldo negativo", "Para deudas o tarjetas de crédito.", negative) { negative = it }
         Muted("Copia el saldo que muestra tu banco ahora. Los movimientos siguientes lo actualizarán.")
+        if (account != null) {
+            Text("Categoría por defecto", fontWeight = FontWeight.Medium)
+            Muted("Para lo que no reconozco de esta cuenta.")
+            Choices(Category.entries.filter { !it.internal }, fallback, { "${it.icon} ${it.label}" }) { fallback = if (fallback == it) null else it }
+            AmountField(low, "Avisarme si baja de") { low = it }
+        }
         Row {
             Button(
-                enabled = nameError == null && (text.isBlank() || minor != null),
+                enabled = nameError == null && (text.isBlank() || minor != null) && (low.isBlank() || parseTypedAmount(low) != null),
                 onClick = {
                     // An untouched balance is not a new starting point: it would hide movements still to arrive.
                     val balance = minor?.takeIf { account == null || it != current }
-                    act { if (account == null) addAccount(bank.prefix, name, balance) else editAccount(account.id, name, balance) }
+                    val limit = parseTypedAmount(low)
+                    act {
+                        if (account == null) addAccount(bank.prefix, name, balance)
+                        else { editAccount(account.id, name, balance); setAccountRules(account.id, fallback, limit) }
+                    }
                     onClose()
                 },
             ) { Text("Guardar") }

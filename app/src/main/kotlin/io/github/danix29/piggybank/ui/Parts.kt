@@ -136,13 +136,13 @@ fun MovementRow(movement: MovementEntity, state: UiState, showDate: Boolean = fa
             .combinedClickable(onLongClick = onLongClick, onClick = onClick).heightIn(min = 56.dp).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(movement.category.icon, Modifier.width(36.dp), style = MaterialTheme.typography.titleMedium)
+        Text(state.categoryIcon(movement), Modifier.width(36.dp), style = MaterialTheme.typography.titleMedium)
         Column(Modifier.weight(1f)) {
-            Text(movement.concept.ifEmpty { "Sin concepto" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(state.displayName(movement.concept).ifEmpty { "Sin concepto" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val details = listOfNotNull(
                 state.accountLabel(movement.accountId),
                 if (showDate) movement.date(state.zone).short() else null,
-                if (movement.transferId != null) "Traspaso" else movement.category.label,
+                if (movement.transferId != null) "Traspaso" else state.categoryName(movement),
                 if (movement.provisional) "Retención" else if (movement.pending) "Por revisar" else null,
                 if (movement.excluded) "Fuera de estadísticas" else null,
                 movement.note.ifEmpty { null },
