@@ -4,9 +4,9 @@
     <string name="add_statement">Añadir extracto</string>
     <string name="add_movement">Añadir gasto</string>
     <string name="add_movement_long">Añadir gasto rápido</string>
-    <string name="whats_new">Puedes enseñar a la app a leer un aviso que no entendía.
-Dividir un pago en varias categorías, etiquetas, tiques cifrados y selección múltiple.
-Las retenciones no cuentan hasta el cargo real, y las devoluciones se unen a su compra.
-Más bancos: BBVA, CaixaBank, ING, Openbank, N26, Wise y PayPal.
-Modo discreto, deshacer y autobloqueo a tu medida.</string>
+    <string name="whats_new">Crea tus propias categorías, fusiona dos y escribe reglas con el importe o la cuenta.
+Cambia cómo se ve cada comercio y mira por qué un movimiento tiene su categoría.
+Revisa «Otros» uno a uno.
+Plan: próximos 30 días, previsión de saldo, ingresos recurrentes, pausas y avisos de subidas de precio.
+Presupuesto de todo el mes, «te quedan X al día», lo que sobra pasa al mes siguiente y aviso a tu medida.</string>
 </resources>
