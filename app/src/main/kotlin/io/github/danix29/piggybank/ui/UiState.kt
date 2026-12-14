@@ -23,14 +23,19 @@ import io.github.danix29.piggybank.data.AdvancedRuleEntity
 import io.github.danix29.piggybank.data.AssetEntity
 import io.github.danix29.piggybank.data.BudgetEntity
 import io.github.danix29.piggybank.data.CustomCategoryEntity
+import io.github.danix29.piggybank.data.DebtEntity
 import io.github.danix29.piggybank.data.DismissedSuggestionEntity
+import io.github.danix29.piggybank.data.GoalEntity
 import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.data.NoticeEntity
+import io.github.danix29.piggybank.data.OwedEntity
 import io.github.danix29.piggybank.data.PiggyDao
 import io.github.danix29.piggybank.data.RecurringEntity
 import io.github.danix29.piggybank.data.SettingEntity
 import io.github.danix29.piggybank.data.ShopNameEntity
 import io.github.danix29.piggybank.data.SplitEntity
+import io.github.danix29.piggybank.data.TripEntity
+import io.github.danix29.piggybank.data.WishEntity
 import io.github.danix29.piggybank.data.balances
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -63,6 +68,11 @@ data class UiState(
     val advancedRules: List<AdvancedRuleEntity> = emptyList(),
     val shopNames: Map<String, String> = emptyMap(),
     val appSettings: Map<String, String> = emptyMap(),
+    val goals: List<GoalEntity> = emptyList(),
+    val wishes: List<WishEntity> = emptyList(),
+    val debts: List<DebtEntity> = emptyList(),
+    val owed: List<OwedEntity> = emptyList(),
+    val trips: List<TripEntity> = emptyList(),
 ) {
     val budgetSettings: BudgetSettings = BudgetSettings.of(appSettings)
     private val customById = customCategories.associateBy { it.id }
@@ -146,6 +156,7 @@ private class Ledgered(
 private class Planned(
     val budgets: Map<Category, Long>, val recurring: List<RecurringEntity>, val dismissed: List<DismissedSuggestionEntity>,
     val customs: List<CustomCategoryEntity>, val advanced: List<AdvancedRuleEntity>, val shopNames: Map<String, String>, val settings: Map<String, String>,
+    val goals: List<GoalEntity>, val wishes: List<WishEntity>, val debts: List<DebtEntity>, val owed: List<OwedEntity>, val trips: List<TripEntity>,
 )
 
 /** Repeats the last result while it receives the very same objects. */
@@ -182,6 +193,8 @@ fun observeUi(
             dao.observeBudgets().distinctUntilChanged(), dao.observeRecurring().distinctUntilChanged(), dao.observeDismissed().distinctUntilChanged(),
             dao.observeCustomCategories().distinctUntilChanged(), dao.observeAdvancedRules().distinctUntilChanged(),
             dao.observeShopNames().distinctUntilChanged(), dao.observeSettings().distinctUntilChanged(),
+            dao.observeGoals().distinctUntilChanged(), dao.observeWishes().distinctUntilChanged(), dao.observeDebts().distinctUntilChanged(),
+            dao.observeOwed().distinctUntilChanged(), dao.observeTrips().distinctUntilChanged(),
         ),
     ) { all ->
         @Suppress("UNCHECKED_CAST")
@@ -189,6 +202,7 @@ fun observeUi(
             (all[0] as List<BudgetEntity>).associate { it.category to it.limitMinor }, all[1] as List<RecurringEntity>, all[2] as List<DismissedSuggestionEntity>,
             all[3] as List<CustomCategoryEntity>, all[4] as List<AdvancedRuleEntity>, (all[5] as List<ShopNameEntity>).associate { it.merchantKey to it.display },
             (all[6] as List<SettingEntity>).associate { it.key to it.value },
+            all[7] as List<GoalEntity>, all[8] as List<WishEntity>, all[9] as List<DebtEntity>, all[10] as List<OwedEntity>, all[11] as List<TripEntity>,
         )
     }
 
@@ -204,6 +218,7 @@ fun observeUi(
                 movements = l.movements, sources = l.sources, accounts = l.accounts, balances = balances,
                 budgets = p.budgets, recurring = p.recurring, unread = unread, zone = zone, listening = sources, assets = assets, splits = l.splits, tags = l.tags,
                 customCategories = p.customs, advancedRules = p.advanced, shopNames = p.shopNames, appSettings = p.settings,
+                goals = p.goals, wishes = p.wishes, debts = p.debts, owed = p.owed, trips = p.trips,
                 shortfalls = shortfalls(balances, p.recurring.map { it.toCore() }, today, daysAhead),
                 suggestions = suggestionMemo.of(l.movements, p.recurring, p.dismissed) { suggestions(l.movements, p, today, zone) },
             )
