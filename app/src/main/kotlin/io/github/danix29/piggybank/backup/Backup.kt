@@ -1,6 +1,7 @@
 package io.github.danix29.piggybank.backup
 
 import io.github.danix29.piggybank.core.isPrice
+import io.github.danix29.piggybank.core.normalizeTag
 import io.github.danix29.piggybank.data.MAX_NOTE
 import io.github.danix29.piggybank.data.Snapshot
 import kotlinx.serialization.encodeToString
@@ -75,9 +76,16 @@ object Backup {
         val assets = s.assets.map { it.id }.toSet()
         return unique(s.accounts.map { it.id }) && unique(s.movements.map { it.id }) && unique(s.movements.map { it.uid }) && unique(s.assets.map { it.id }) &&
             s.parts.all { it.movementId in movements } && s.movements.all { (it.assetId == null || it.assetId in assets) && it.uid.isNotBlank() && it.note.length <= MAX_NOTE } &&
-            s.assetRules.all { it.assetId in assets } &&
+            s.assetRules.all { it.assetId in assets } && splitsAreSound(s) &&
+            s.tags.all { it.movementId in movements && normalizeTag(it.tag) == it.tag } && s.templates.all { it.pattern.length <= 800 && runCatching { Regex(it.pattern) }.isSuccess } &&
             s.recurring.all { it.amountMinor > 0 } &&
             s.assets.all { it.name.isNotBlank() && it.units.isFinite() && it.units >= 0 && (it.lastPrice == null || isPrice(it.lastPrice)) && it.dayChangePct?.isFinite() != false }
+    }
+
+    /** Every split belongs to a movement and its lines add up to the amount. */
+    private fun splitsAreSound(s: Snapshot): Boolean {
+        val amounts = s.movements.associate { it.id to it.amountMinor }
+        return s.splits.groupBy { it.movementId }.all { (id, lines) -> amounts[id] == lines.sumOf { it.amountMinor } && lines.size >= 2 }
     }
 
     private const val MODE = "AES/GCM/NoPadding"

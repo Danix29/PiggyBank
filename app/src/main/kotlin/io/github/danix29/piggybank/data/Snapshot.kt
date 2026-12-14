@@ -19,6 +19,9 @@ data class Snapshot(
     val dismissed: List<DismissedSuggestionEntity>,
     val assets: List<AssetEntity>,
     val assetRules: List<AssetRuleEntity>,
+    val splits: List<SplitEntity> = emptyList(),
+    val tags: List<MovementTagEntity> = emptyList(),
+    val templates: List<ReadingTemplateEntity> = emptyList(),
 ) {
     companion object {
         const val VERSION = 1

@@ -17,20 +17,27 @@ import io.github.danix29.piggybank.core.Notice
 import io.github.danix29.piggybank.core.NoticeParser
 import io.github.danix29.piggybank.core.ParseResult
 import io.github.danix29.piggybank.core.Parsed
+import io.github.danix29.piggybank.core.Purchase
 import io.github.danix29.piggybank.core.Quote
+import io.github.danix29.piggybank.core.ReadingTemplate
 import io.github.danix29.piggybank.core.Reason
 import io.github.danix29.piggybank.core.Repost
 import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.core.Statement
 import io.github.danix29.piggybank.core.StatementRow
+import io.github.danix29.piggybank.core.Templates
 import io.github.danix29.piggybank.core.estimateUnits
 import io.github.danix29.piggybank.core.following
 import io.github.danix29.piggybank.core.isPrice
+import io.github.danix29.piggybank.core.isSameShop
 import io.github.danix29.piggybank.core.matchAsset
+import io.github.danix29.piggybank.core.matchRefund
 import io.github.danix29.piggybank.core.matchesCharge
 import io.github.danix29.piggybank.core.merchantKey
+import io.github.danix29.piggybank.core.normalizeTag
 import io.github.danix29.piggybank.core.ruleInCharge
 import io.github.danix29.piggybank.core.ruleKey
+import io.github.danix29.piggybank.receipts.ReceiptStore
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.util.UUID
@@ -66,6 +73,7 @@ class Ledger(
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val now: () -> Long = System::currentTimeMillis,
     private val hints: WorkHints? = null,
+    private val receipts: ReceiptStore? = null,
     private val onChange: suspend () -> Unit = {},
 ) {
     private val dao = db.dao()
@@ -123,8 +131,13 @@ class Ledger(
 
     private suspend fun process(id: Long) {
         val notice = dao.notice(id)?.takeIf { it.status == NoticeStatus.PENDING } ?: return
-        val result = runCatching { NoticeParser.parse(Notice(notice.source, notice.title, notice.text, notice.originAt)) }
-            .getOrDefault(ParseResult.Unrecognized)
+        val asNotice = Notice(notice.source, notice.title, notice.text, notice.originAt)
+        val result = runCatching { NoticeParser.parse(asNotice) }.getOrDefault(ParseResult.Unrecognized).let { read ->
+            // What the user taught is only tried where the built-in reading gave up.
+            if (read != ParseResult.Unrecognized) read
+            else dao.templates().firstNotNullOfOrNull { Templates.read(ReadingTemplate(it.source, it.pattern, it.income), asNotice) }
+                ?.let { ParseResult.Movement(it) } ?: read
+        }
         val updated = when (result) {
             is ParseResult.Ignored -> notice.copy(status = NoticeStatus.IGNORED)
             ParseResult.Unrecognized -> notice.copy(status = NoticeStatus.UNRECOGNIZED)
@@ -139,18 +152,40 @@ class Ledger(
             it.id != notice.id && it.movementId != null && it.title == notice.title && it.text == notice.text &&
                 Deduplicator.repost(notice.originAt - it.originAt) == Repost.ASK
         }
-        val match = repeated?.let { Match.Review(it.movementId!!, Reason.REPEATED) }
+        // A hold never merges with anything: the real charge arrives later, for another amount, and replaces it.
+        val match = if (parsed.provisional) Match.New else repeated?.let { Match.Review(it.movementId!!, Reason.REPEATED) }
             ?: Deduplicator.match(parsed, recentEntries(parsed.at), aliases())
         val id = when (match) {
-            Match.New -> create(parsed)
+            Match.New -> {
+                val purchase = if (parsed.provisional) null else refundedPurchase(parsed)
+                create(parsed) { it.copy(provisional = parsed.provisional, refundOf = purchase?.id, category = purchase?.category ?: it.category) }
+            }
             is Match.Merge -> match.id
             is Match.Review -> create(parsed) { it.copy(reviewOf = match.id, reviewReason = match.reason) }
             is Match.Transfer -> create(parsed) { it.copy(transferId = match.id, category = Category.SAVINGS) }.also { link(match.id, it) }
         }
         dao.addPart(parsed.toPart(id, notice.id))
         if (match is Match.Merge) derive(id)
+        if (!parsed.provisional && parsed.amount.minor < 0) dropHolds(parsed)
         settle(id)
         return id
+    }
+
+    /** The purchase that a refund gives money back for, if there is one. */
+    private suspend fun refundedPurchase(parsed: Parsed): MovementEntity? {
+        if (parsed.amount.minor <= 0) return null
+        val given = dao.refundedTotals().associate { it.id to it.total }
+        val past = dao.purchasesBetween(parsed.at - 90L * 86_400_000, parsed.at).map {
+            Purchase(it.id, it.concept, it.amountMinor, it.accountId, it.at, given[it.id] ?: 0)
+        }
+        return matchRefund(parsed, past, aliases())?.let { dao.movement(it) }
+    }
+
+    /** The real charge arrived: the holds that were waiting for it are gone. */
+    private suspend fun dropHolds(parsed: Parsed) {
+        val account = parsed.accountId ?: return
+        dao.holds(account, parsed.at - 10L * 86_400_000, parsed.at + 86_400_000)
+            .filter { isSameShop(it.concept, parsed.concept) }.forEach { dropMovement(it.id) }
     }
 
     private suspend fun link(id: Long, other: Long) {
@@ -310,11 +345,111 @@ class Ledger(
     /** The correction is remembered for the next purchases in the same shop. */
     suspend fun setCategory(id: Long, category: Category) = change {
         val movement = dao.movement(id) ?: return@change
+        dao.deleteSplitsOf(id)
         put(movement.copy(category = category, categoryByUser = true))
         settle(id)
         val key = ruleKey(movement.concept, movement.kind)
         if (key.isNotEmpty()) dao.putRule(RuleEntity(key, category))
     }
+
+    /** Splits one payment between categories. Fewer than two lines remove the split. Nothing changes if the lines do not add up. */
+    suspend fun setSplits(id: Long, lines: List<Pair<Category, Long>>) = change {
+        val movement = dao.movement(id) ?: return@change
+        if (lines.size >= 2) {
+            require(lines.sumOf { it.second } == movement.amountMinor) { "lines do not add up" }
+            require(lines.all { it.second != 0L && (it.second > 0) == (movement.amountMinor > 0) && !it.first.internal }) { "bad line" }
+        }
+        dao.deleteSplitsOf(id)
+        if (lines.size >= 2) {
+            dao.addSplits(lines.map { SplitEntity(movementId = id, category = it.first, amountMinor = it.second) })
+            // The sheet and the workbook know one category per movement: the biggest line.
+            put(movement.copy(category = lines.maxBy { abs(it.second) }.first, categoryByUser = true))
+        }
+        settle(id)
+    }
+
+    suspend fun setTags(id: Long, tags: Set<String>) = change {
+        dao.movement(id) ?: return@change
+        dao.deleteTagsOf(id)
+        dao.addTags(tags.mapNotNull(::normalizeTag).distinct().map { MovementTagEntity(id, it) })
+    }
+
+    suspend fun addTag(ids: List<Long>, tag: String) = change {
+        val clean = normalizeTag(tag) ?: return@change
+        dao.addTags(ids.filter { dao.movement(it) != null }.map { MovementTagEntity(it, clean) })
+    }
+
+    suspend fun setExcluded(id: Long, excluded: Boolean) = edit(id) { it.copy(excluded = excluded) }
+
+    /** A hold stays out of everything until the real charge replaces it. */
+    suspend fun setProvisional(id: Long, provisional: Boolean) = edit(id) { it.copy(provisional = provisional) }
+
+    suspend fun setRefundOf(id: Long, purchase: Long?) = change {
+        val movement = dao.movement(id) ?: return@change
+        val target = purchase?.let { dao.movement(it) }
+        put(movement.copy(refundOf = target?.id, category = target?.category ?: movement.category, categoryByUser = movement.categoryByUser || target != null))
+        settle(id)
+    }
+
+    suspend fun setReceipt(id: Long, name: String?) = change {
+        val movement = dao.movement(id) ?: return@change
+        movement.receipt?.takeIf { it != name }?.let { receipts?.delete(it) }
+        dao.updateMovement(movement.copy(receipt = name))
+    }
+
+    suspend fun duplicate(id: Long) = change {
+        val m = dao.movement(id) ?: return@change
+        val copy = dao.addMovement(
+            m.copy(
+                id = 0, uid = UUID.randomUUID().toString(), at = now(), kind = Kind.OTHER, fixed = true, reviewOf = null, reviewReason = null, needsCheck = false,
+                transferId = null, recurringId = null, imported = false, provisional = false, refundOf = null, receipt = null, cardLast4 = null,
+            ),
+        )
+        settle(copy)
+    }
+
+    /** Both legs of a move between two accounts of the user, linked, so it is neither an income nor an expense. */
+    suspend fun addTransfer(fromAccount: String, toAccount: String, amountMinor: Long, concept: String, at: Long) = change {
+        require(amountMinor > 0 && fromAccount != toAccount)
+        fun leg(minor: Long, account: String) = MovementEntity(
+            uid = UUID.randomUUID().toString(), amountMinor = minor, concept = concept.trim(), kind = Kind.TRANSFER, at = at, accountId = account,
+            category = Category.SAVINGS, categoryByUser = true, fixed = true,
+        )
+        val out = dao.addMovement(leg(-amountMinor, fromAccount))
+        val into = dao.addMovement(leg(amountMinor, toAccount))
+        link(out, into)
+        link(into, out)
+    }
+
+    /** Two movements the user says are the same move of money. */
+    suspend fun linkTransfers(first: Long, second: Long) = change {
+        if (first == second || dao.movement(first) == null || dao.movement(second) == null) return@change
+        link(first, second)
+        link(second, first)
+    }
+
+    suspend fun saveTemplate(template: ReadingTemplate) = change {
+        dao.addTemplate(ReadingTemplateEntity(source = template.source, pattern = template.pattern, income = template.income, createdAt = now()))
+        // What could not be read before may be readable now.
+        dao.requeueUnrecognized(template.source)
+        hints?.hasPendingNotices = true
+    }.also { processPending() }
+
+    suspend fun deleteTemplate(id: Long) = dao.deleteTemplate(id)
+
+    suspend fun setCategories(ids: List<Long>, category: Category) = ids.forEach { setCategory(it, category) }
+
+    suspend fun setAccounts(ids: List<Long>, accountId: String?) = change {
+        ids.forEach { id -> dao.movement(id)?.let { put(it.copy(accountId = accountId)); settle(id) } }
+    }
+
+    suspend fun deleteManyUndoable(ids: List<Long>): (suspend Ledger.() -> Unit)? {
+        val undos = ids.mapNotNull { deleteUndoable(it) }
+        if (undos.isEmpty()) return null
+        return { undos.reversed().forEach { undo -> undo() } }
+    }
+
+    suspend fun sourceActivity(): List<SourceActivity> = dao.partsBySource()
 
     /** With [older] the movements that followed the rule change too. */
     suspend fun changeRule(key: String, category: Category, older: Boolean) = change {
@@ -344,8 +479,12 @@ class Ledger(
         settle(id)
     }
 
-    suspend fun update(id: Long, amountMinor: Long, concept: String, accountId: String?, at: Long) = edit(id) {
-        it.copy(amountMinor = amountMinor, currency = EUR, concept = concept.trim(), accountId = accountId, at = at, needsCheck = false, fixed = true)
+    suspend fun update(id: Long, amountMinor: Long, concept: String, accountId: String?, at: Long) = change {
+        val old = dao.movement(id) ?: return@change
+        // The lines of a split no longer add up to another amount.
+        if (old.amountMinor != amountMinor) dao.deleteSplitsOf(id)
+        put(old.copy(amountMinor = amountMinor, currency = EUR, concept = concept.trim(), accountId = accountId, at = at, needsCheck = false, fixed = true))
+        settle(id)
     }
 
     /** Only the note: the amount and the shop still follow the notices. */
@@ -354,12 +493,17 @@ class Ledger(
     private fun String.cleanNote() = replace(lineBreaks, " ").trim().take(MAX_NOTE)
 
     /** The notice stays stored without a movement, so rereading it does not bring the movement back. */
-    suspend fun delete(id: Long) = change {
-        val movement = dao.movement(id) ?: return@change
+    suspend fun delete(id: Long) = change { dropMovement(id) }
+
+    private suspend fun dropMovement(id: Long, keepReceipt: Boolean = false) {
+        val movement = dao.movement(id) ?: return
         dao.moveNotices(id, null)
         dao.reviewsOf(id).forEach { put(it.copy(reviewOf = null, reviewReason = null)); settle(it.id) }
         movement.transferId?.let { dao.movement(it) }?.let { put(it.copy(transferId = null)); settle(it.id) }
         dao.deleteParts(id)
+        dao.deleteSplitsOf(id)
+        dao.deleteTagsOf(id)
+        if (!keepReceipt) movement.receipt?.let { receipts?.delete(it) }
         remove(movement)
     }
 
@@ -370,14 +514,18 @@ class Ledger(
         val notices = dao.noticeIdsOf(id)
         val reviews = dao.reviewsOf(id)
         val partner = movement.transferId?.let { dao.movement(it) }
-        delete(id)
-        return { restoreDeleted(movement, parts, notices, reviews, partner) }
+        val splits = dao.splitsOf(id)
+        val tags = dao.tagsOf(id)
+        change { dropMovement(id, keepReceipt = true) }
+        return { restoreDeleted(movement, parts, notices, reviews, partner, splits, tags) }
     }
 
-    private suspend fun restoreDeleted(movement: MovementEntity, parts: List<PartEntity>, notices: List<Long>, reviews: List<MovementEntity>, partner: MovementEntity?) = change {
+    private suspend fun restoreDeleted(movement: MovementEntity, parts: List<PartEntity>, notices: List<Long>, reviews: List<MovementEntity>, partner: MovementEntity?, splits: List<SplitEntity>, tags: List<MovementTagEntity>) = change {
         if (dao.movement(movement.id) != null) return@change
         dao.addMovement(movement)
         parts.forEach { dao.addPart(it) }
+        if (splits.isNotEmpty()) dao.addSplits(splits)
+        if (tags.isNotEmpty()) dao.addTags(tags)
         if (notices.isNotEmpty()) dao.relinkNotices(notices, movement.id)
         reviews.forEach { doubt -> dao.movement(doubt.id)?.let { put(it.copy(reviewOf = movement.id, reviewReason = doubt.reviewReason)); settle(it.id) } }
         partner?.let { dao.movement(it.id) }?.let { put(it.copy(transferId = movement.id)); settle(it.id) }
@@ -578,7 +726,8 @@ class Ledger(
     /** Everything the user has typed or the app has read goes, and the accounts of the banks are back as on the first day. */
     suspend fun wipe() = db.withTransaction {
         dao.clearMovements(); dao.clearParts(); dao.clearAccounts(); dao.clearRules(); dao.clearAliases(); dao.clearBudgets(); dao.clearRecurring()
-        dao.clearDismissed(); dao.clearAssets(); dao.clearAssetRules(); dao.clearNotices(); dao.clearOutbox(); dao.clearSentAlerts()
+        dao.clearDismissed(); dao.clearAssets(); dao.clearAssetRules(); dao.clearNotices(); dao.clearOutbox(); dao.clearSentAlerts(); dao.clearSplits(); dao.clearTags(); dao.clearTemplates()
+        receipts?.deleteAll()
         dao.restoreAccounts(PiggyDatabase.DefaultAccounts.all)
         hints?.hasPendingNotices = false
         hints?.hasPendingOutbox = false
@@ -589,6 +738,7 @@ class Ledger(
         Snapshot(
             accounts = dao.accounts(), movements = dao.movements(), parts = dao.allParts().map { it.copy(noticeId = 0) }, rules = dao.rules(), aliases = dao.aliases(),
             budgets = dao.budgets(), recurring = dao.recurring(), dismissed = dao.dismissed(), assets = dao.assets(), assetRules = dao.assetRules(),
+            splits = dao.allSplits(), tags = dao.allTags(), templates = dao.templates(),
         )
     }
 
@@ -604,6 +754,9 @@ class Ledger(
         dao.clearDismissed()
         dao.clearAssets()
         dao.clearAssetRules()
+        dao.clearSplits()
+        dao.clearTags()
+        dao.clearTemplates()
         dao.unlinkNotices()
         val known = snapshot.accounts.map { it.id }.toSet()
         dao.restoreAccounts(snapshot.accounts + PiggyDatabase.DefaultAccounts.all.filter { it.id !in known })
@@ -616,6 +769,9 @@ class Ledger(
         dao.restoreDismissed(snapshot.dismissed)
         dao.restoreAssets(snapshot.assets)
         dao.restoreAssetRules(snapshot.assetRules)
+        dao.addSplits(snapshot.splits)
+        dao.addTags(snapshot.tags)
+        dao.restoreTemplates(snapshot.templates)
         // A queued change of a movement that is gone would be read as a deletion, and the sheet should not lose it.
         dao.forgetOutboxUpdates()
         // The sheet may have a later state of the rest.

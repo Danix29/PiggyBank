@@ -11,6 +11,8 @@ import io.github.danix29.piggybank.data.Ledger
 import io.github.danix29.piggybank.data.PiggyDatabase
 import io.github.danix29.piggybank.invest.PortfolioRefresher
 import io.github.danix29.piggybank.invest.QuoteClient
+import io.github.danix29.piggybank.receipts.ReceiptStore
+import io.github.danix29.piggybank.receipts.keystoreKey
 import io.github.danix29.piggybank.sync.BridgeStore
 import io.github.danix29.piggybank.sync.ImportFile
 import io.github.danix29.piggybank.sync.SyncWorker
@@ -36,7 +38,8 @@ open class PiggyApp : Application(), Configuration.Provider {
     private val alertCheck by lazy { Debounce(scope, ALERT_DELAY) { alerts.check() } }
     val bridge by lazy { BridgeStore(this) }
     val hints by lazy { WorkHints(this) }
-    val ledger by lazy { Ledger(database, hints = hints, onChange = { alertCheck.trigger(); syncPending() }) }
+    val receipts by lazy { ReceiptStore(File(filesDir, "receipts")) { keystoreKey("receipts") } }
+    val ledger by lazy { Ledger(database, hints = hints, receipts = receipts, onChange = { alertCheck.trigger(); syncPending() }) }
     private val lazyQuotes = lazy { QuoteClient() }
     val quotes by lazyQuotes
     val portfolio by lazy { PortfolioRefresher(database.dao(), ledger, quotes) }
