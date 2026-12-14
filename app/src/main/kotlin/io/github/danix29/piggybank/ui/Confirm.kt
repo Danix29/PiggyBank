@@ -13,4 +13,7 @@ import io.github.danix29.piggybank.data.Ledger
  */
 val LocalUndoable = staticCompositionLocalOf<(String, suspend Ledger.() -> (suspend Ledger.() -> Unit)?) -> Unit> { { _, _ -> } }
 
+/** Proposes something for a few seconds. The message never carries amounts or names. */
+val LocalOffer = staticCompositionLocalOf<(String, String, suspend Ledger.() -> Unit) -> Unit> { { _, _, _ -> } }
+
 val LocalConfirm = staticCompositionLocalOf<(String, () -> Unit) -> Unit> { { _, action -> action() } }

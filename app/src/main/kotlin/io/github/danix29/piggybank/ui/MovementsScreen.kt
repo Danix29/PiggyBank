@@ -27,21 +27,30 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.danix29.piggybank.SPANISH
+import io.github.danix29.piggybank.core.Categorizer
 import io.github.danix29.piggybank.core.Category
+import io.github.danix29.piggybank.core.Chosen
 import io.github.danix29.piggybank.core.normalizeTag
+import io.github.danix29.piggybank.core.ruleKey
+import io.github.danix29.piggybank.data.CategoryRef
 import io.github.danix29.piggybank.data.MAX_NOTE
 import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.formatMoney
 import io.github.danix29.piggybank.formatSigned
 import io.github.danix29.piggybank.parseTypedAmount
+import io.github.danix29.piggybank.piggy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
@@ -57,6 +66,8 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
     var selected by rememberSaveable { mutableStateOf(emptyList<Long>()) }
     var more by rememberSaveable { mutableStateOf(false) }
     var transfer by rememberSaveable { mutableStateOf(false) }
+    var reviewing by rememberSaveable { mutableStateOf(false) }
+    val others = remember(state) { state.movements.count { it.category == Category.OTHER && it.subcategory == null && !it.categoryByUser && !it.pending && !it.internal && it.amountMinor != 0L } }
     var action by rememberSaveable { mutableStateOf<BulkAction?>(null) }
     val found = remember(state, filter) { state.filtered(filter, LocalDate.now(state.zone)) }
     // Only the first page is grouped and drawn. The next one is added when the end of the list comes into view.
@@ -70,7 +81,10 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
             if (picked.isNotEmpty()) SelectionBar(picked.size, { action = it }, { selected = emptyList() }) else {
                 OutlinedTextField(filter.query, { filter = filter.copy(query = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Buscar") })
                 FilterRow(filter, state, onMore = { more = true }) { filter = it }
-                TextButton(onClick = { transfer = true }) { Text("Nuevo traspaso entre mis cuentas") }
+                Row {
+                    TextButton(onClick = { transfer = true }) { Text("Nuevo traspaso") }
+                    if (others > 0) TextButton(onClick = { reviewing = true }) { Text("Revisar «Otros» ($others)") }
+                }
             }
             if (filter.isActive && found.isNotEmpty()) {
                 val count = if (found.size == 1) "1 movimiento" else "${found.size} movimientos"
@@ -96,6 +110,7 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
     }
     if (more) MoreFilters(filter, { filter = it }) { more = false }
     if (transfer) TransferEditor(state, act) { transfer = false }
+    if (reviewing) ReviewOthersSheet(state, act) { reviewing = false }
     action?.let { BulkSheet(it, picked, state, act, onDone = { selected = emptyList() }) { action = null } }
 }
 
@@ -123,7 +138,13 @@ private fun BulkSheet(action: BulkAction, ids: List<Long>, state: UiState, act: 
     Sheet(onClose) {
         Text(if (ids.size == 1) "1 movimiento" else "${ids.size} movimientos", style = MaterialTheme.typography.titleLarge)
         when (action) {
-            BulkAction.CATEGORY -> Choices(Category.entries, null, { "${it.icon} ${it.label}" }) { category -> act { setCategories(ids, category) }; finish() }
+            BulkAction.CATEGORY -> CategoryChoices(state, null) { ref ->
+                when (ref) {
+                    is CategoryRef.Builtin -> act { setCategories(ids, ref.category) }
+                    is CategoryRef.Custom -> act { setCustomCategories(ids, ref.id) }
+                }
+                finish()
+            }
             BulkAction.ACCOUNT -> Choices(groupAccounts(state.shownAccounts, state.balances).flatMap { it.accounts }, null, { it.label }, icon = { BankDot(bankOf(it.id)) }) { account ->
                 act { setAccounts(ids, account.id) }
                 finish()
@@ -226,7 +247,7 @@ fun MovementSheet(movement: MovementEntity, state: UiState, act: Act, onClose: (
     val sources = state.sources[movement.id].orEmpty()
     Sheet(onClose) {
         Text(formatMoney(movement.amountMinor, movement.currency), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-        Text(movement.concept.ifEmpty { "Sin concepto" })
+        Text(state.displayName(movement.concept).ifEmpty { "Sin concepto" })
         Muted(
             listOfNotNull(
                 movement.date(state.zone).format(dayName), state.accountLabel(movement.accountId),
@@ -234,8 +255,27 @@ fun MovementSheet(movement: MovementEntity, state: UiState, act: Act, onClose: (
             ).joinToString(" · "),
         )
         if (movement.transferId == null && state.splits[movement.id] == null) {
-            Choices(Category.entries, movement.category, { "${it.icon} ${it.label}" }) { act { setCategory(movement.id, it) } }
+            val offer = LocalOffer.current
+            CategoryChoices(state, refOf(movement)) { ref ->
+                when (ref) {
+                    is CategoryRef.Builtin -> act { setCategory(movement.id, ref.category) }
+                    is CategoryRef.Custom -> act { setCustomCategory(movement.id, ref.id) }
+                }
+                // The same shop in the past: one tap changes them too.
+                val key = ruleKey(movement.concept, movement.kind)
+                val older = state.movements.count {
+                    it.id != movement.id && !it.categoryByUser && it.transferId == null && ruleKey(it.concept, it.kind) == key && refOf(it) != ref
+                }
+                val target = (ref as? CategoryRef.Builtin)?.category ?: state.customCategories.find { it.id == (ref as CategoryRef.Custom).id }?.parent
+                if (key.isNotEmpty() && older > 0 && ref is CategoryRef.Builtin && target != null) {
+                    offer("Lo recordaré para este comercio. ¿Cambiar también $older anteriores?", "Cambiar") { changeRule(key, target, older = true) }
+                }
+            }
+            WhySection(movement)
         }
+        var renaming by rememberSaveable { mutableStateOf(false) }
+        TextButton(onClick = { renaming = true }) { Text("Cambiar cómo se ve este comercio") }
+        if (renaming) ShopNameSheet(movement.concept, state, act) { renaming = false }
         if (movement.category == Category.INVESTMENT && state.assets.isNotEmpty()) {
             Text("¿De qué inversión?", fontWeight = FontWeight.Medium)
             Choices(state.assets, state.assets.find { it.id == movement.assetId }, { it.name }) { act { assignContributions(listOf(movement.id), it.id) } }
@@ -273,6 +313,7 @@ fun MovementEditor(movement: MovementEntity?, state: UiState, act: Act, prefill:
     var concept by rememberSaveable { mutableStateOf(movement?.concept ?: prefill?.concept.orEmpty()) }
     var account by rememberSaveable { mutableStateOf(movement?.accountId ?: prefill?.accountId ?: if (movement == null) "cash" else null) }
     var category by rememberSaveable { mutableStateOf(movement?.category ?: Category.OTHER) }
+    var own by rememberSaveable { mutableStateOf<Long?>(null) }
     var note by rememberSaveable { mutableStateOf("") }
     var date by rememberSaveable { mutableStateOf((movement?.date(state.zone) ?: LocalDate.now()).format(typedDate)) }
     val minor = parseTypedAmount(amount)?.takeIf { it > 0 }
@@ -294,7 +335,12 @@ fun MovementEditor(movement: MovementEntity?, state: UiState, act: Act, prefill:
         DateField(date) { date = it }
         Choices(groupAccounts(state.shownAccounts, state.balances).flatMap { it.accounts }, state.accounts.find { it.id == account }, { it.label }, icon = { BankDot(bankOf(it.id)) }) { account = it.id }
         if (movement == null) NoteField(note) { note = it }
-        if (movement == null) Choices(Category.entries, category, { "${it.icon} ${it.label}" }) { category = it }
+        if (movement == null) CategoryChoices(state, own?.let { CategoryRef.Custom(it) } ?: CategoryRef.Builtin(category)) { ref ->
+            when (ref) {
+                is CategoryRef.Builtin -> { category = ref.category; own = null }
+                is CategoryRef.Custom -> { own = ref.id; category = state.customCategories.find { it.id == ref.id }?.parent ?: category }
+            }
+        }
         Row {
             Button(
                 enabled = minor != null && day != null && concept.isNotBlank(),
@@ -303,7 +349,7 @@ fun MovementEditor(movement: MovementEntity?, state: UiState, act: Act, prefill:
                     act {
                         if (movement == null) {
                             val at = if (day == LocalDate.now()) System.currentTimeMillis() else noonOf(day!!, state.zone)
-                            addManual(signed, concept, category, account, at, note)
+                            addManual(signed, concept, category, account, at, note, own)
                         } else {
                             val at = if (day == movement.date(state.zone)) movement.at else noonOf(day!!, state.zone)
                             update(movement.id, signed, concept, account, at)
@@ -313,6 +359,37 @@ fun MovementEditor(movement: MovementEntity?, state: UiState, act: Act, prefill:
                     onClose()
                 },
             ) { Text("Guardar") }
+            TextButton(onClick = onClose) { Text("Cancelar") }
+        }
+    }
+}
+
+/** Why the movement has its category, worked out when the sheet opens. */
+@Composable
+private fun WhySection(movement: MovementEntity) {
+    val dao = LocalContext.current.piggy.database.dao()
+    val chosen by produceState<Chosen?>(null, movement.id, movement.category, movement.subcategory) {
+        value = withContext(Dispatchers.IO) {
+            val rules = dao.rules()
+            Categorizer(
+                rules.associate { it.merchantKey to it.category }, dao.advancedRules().map { it.toCore() },
+                dao.accounts().mapNotNull { a -> a.defaultCategory?.let { a.id to it } }.toMap(), rules.mapNotNull { r -> r.customId?.let { r.merchantKey to it } }.toMap(),
+            ).choose(movement.concept, movement.kind, movement.amountMinor, movement.accountId)
+        }
+    }
+    chosen?.let { Muted(whyText(it, movement.categoryByUser)) }
+}
+
+/** The name the user wants to see for a shop. Empty goes back to what the bank says. */
+@Composable
+fun ShopNameSheet(concept: String, state: UiState, act: Act, onClose: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf(state.displayName(concept).takeIf { it != concept }.orEmpty()) }
+    Sheet(onClose) {
+        Text("Cómo se ve este comercio", style = MaterialTheme.typography.titleLarge)
+        Muted("El banco dice «$concept». Se cambia en todos los movimientos de este comercio, y solo en esta app.")
+        OutlinedTextField(name, { name = it.take(48) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Nombre") })
+        Row {
+            Button(onClick = { act { renameShop(concept, name) }; onClose() }) { Text("Guardar") }
             TextButton(onClick = onClose) { Text("Cancelar") }
         }
     }

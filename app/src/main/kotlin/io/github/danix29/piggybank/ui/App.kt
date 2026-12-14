@@ -87,7 +87,14 @@ fun Root(state: UiState, preferences: Preferences, request: Request? = null, onA
             }
         }
     }
-    CompositionLocalProvider(LocalUndoable provides remove) {
+    val offer: (String, String, suspend Ledger.() -> Unit) -> Unit = remember(app, scope) {
+        { message, label, block ->
+            scope.launch {
+                if (snackbar.showSnackbar(message, actionLabel = label, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) app.scope.launch { app.ledger.block() }
+            }
+        }
+    }
+    CompositionLocalProvider(LocalUndoable provides remove, LocalOffer provides offer) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },

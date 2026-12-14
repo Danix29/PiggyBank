@@ -576,6 +576,8 @@ class Ledger(
 
     suspend fun deleteTemplate(id: Long) = dao.deleteTemplate(id)
 
+    suspend fun setCustomCategories(ids: List<Long>, customId: Long) = ids.forEach { setCustomCategory(it, customId) }
+
     suspend fun setCategories(ids: List<Long>, category: Category) = ids.forEach { setCategory(it, category) }
 
     suspend fun setAccounts(ids: List<Long>, accountId: String?) = change {
@@ -608,11 +610,11 @@ class Ledger(
     /** The two names are asked about again the next time. */
     suspend fun deleteAlias(alias: AliasEntity) = dao.deleteAlias(alias.first, alias.second)
 
-    suspend fun addManual(amountMinor: Long, concept: String, category: Category, accountId: String?, at: Long, note: String = "") = change {
+    suspend fun addManual(amountMinor: Long, concept: String, category: Category, accountId: String?, at: Long, note: String = "", subcategory: Long? = null) = change {
         val id = dao.addMovement(
             MovementEntity(
                 uid = UUID.randomUUID().toString(), amountMinor = amountMinor, concept = concept.trim(), kind = Kind.OTHER,
-                at = at, accountId = accountId, category = category, categoryByUser = true, fixed = true, note = note.cleanNote(),
+                at = at, accountId = accountId, category = category, categoryByUser = true, fixed = true, note = note.cleanNote(), subcategory = subcategory,
             ),
         )
         settle(id)
