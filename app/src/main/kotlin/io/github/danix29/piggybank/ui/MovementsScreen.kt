@@ -1,5 +1,6 @@
 package io.github.danix29.piggybank.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -69,6 +70,7 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
     var reviewing by rememberSaveable { mutableStateOf(false) }
     val others = remember(state) { state.movements.count { it.category == Category.OTHER && it.subcategory == null && !it.categoryByUser && !it.pending && !it.internal && it.amountMinor != 0L } }
     var action by rememberSaveable { mutableStateOf<BulkAction?>(null) }
+    val remove = LocalUndoable.current
     val export = rememberCsvExport(state)
     val found = remember(state, filter) { state.filtered(filter, LocalDate.now(state.zone)) }
     // Only the first page is grouped and drawn. The next one is added when the end of the list comes into view.
@@ -98,11 +100,14 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
             if (day != null) item(key = day.toEpochDay()) { Muted(day.format(dayName).replaceFirstChar { it.uppercase() }, Modifier.padding(top = 20.dp, bottom = 4.dp)) }
             items(movements, key = { "m${it.id}" }) { movement ->
                 val on = movement.id in picked
-                MovementRow(
-                    movement, state, showDate = day == null, selected = on,
-                    onLongClick = { selected = (picked + movement.id).distinct() },
-                    onClick = { if (picked.isNotEmpty()) selected = if (on) picked - movement.id else picked + movement.id else onOpen(movement.id) },
-                )
+                val row = @Composable {
+                    MovementRow(
+                        movement, state, showDate = day == null, selected = on,
+                        onLongClick = { selected = (picked + movement.id).distinct() },
+                        onClick = { if (picked.isNotEmpty()) selected = if (on) picked - movement.id else picked + movement.id else onOpen(movement.id) },
+                    )
+                }
+                if (picked.isNotEmpty()) row() else SwipeableRow(onDelete = { remove("Movimiento borrado") { deleteUndoable(movement.id) } }, onCategory = { onOpen(movement.id) }, content = row)
             }
         }
         if (found.size > shown.size) item(key = "more") {
@@ -397,4 +402,28 @@ fun ShopNameSheet(concept: String, state: UiState, act: Act, onClose: () -> Unit
             TextButton(onClick = onClose) { Text("Cancelar") }
         }
     }
+}
+
+/** Right: delete, with the undo of the screen. Left: open the movement to choose its category. Nothing is lost by a wrong swipe. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun SwipeableRow(onDelete: () -> Unit, onCategory: () -> Unit, content: @Composable () -> Unit) {
+    val state = androidx.compose.material3.rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            when (value) {
+                androidx.compose.material3.SwipeToDismissBoxValue.StartToEnd -> { onDelete(); true }
+                androidx.compose.material3.SwipeToDismissBoxValue.EndToStart -> { onCategory(); false }
+                else -> false
+            }
+        },
+    )
+    androidx.compose.material3.SwipeToDismissBox(
+        state,
+        backgroundContent = {
+            val toDelete = state.dismissDirection == androidx.compose.material3.SwipeToDismissBoxValue.StartToEnd
+            androidx.compose.foundation.layout.Box(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = if (toDelete) androidx.compose.ui.Alignment.CenterStart else androidx.compose.ui.Alignment.CenterEnd,
+            ) { Muted(if (toDelete) "Borrar" else "Categoría") }
+        },
+    ) { androidx.compose.foundation.layout.Box(Modifier.background(MaterialTheme.colorScheme.background)) { content() } }
 }

@@ -31,6 +31,8 @@ import io.github.danix29.piggybank.R
 import io.github.danix29.piggybank.backup.AutoBackupPlan
 import io.github.danix29.piggybank.backup.BACKUP_LAST
 import io.github.danix29.piggybank.capture.NoticeListener
+import io.github.danix29.piggybank.core.HomeBlock
+import io.github.danix29.piggybank.core.HomeLayout
 import io.github.danix29.piggybank.core.MonthSummary
 import io.github.danix29.piggybank.core.Reason
 import io.github.danix29.piggybank.core.Silent
@@ -50,7 +52,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 @Composable
-fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> Unit, onInvest: () -> Unit) {
+fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> Unit, onInvest: () -> Unit, onSettings: () -> Unit = {}) {
     var back by rememberSaveable { mutableIntStateOf(0) }
     val month = YearMonth.now().minusMonths(back.toLong())
     val summary = remember(state, month) { state.summary(month) }
@@ -80,6 +82,7 @@ fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> U
             }
         }
         ImportCard()
+        OnboardingCard(state, act, onSettings)
         SetupCard()
         SilentBanks(state)
         if (back == 0) {
@@ -98,42 +101,57 @@ fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> U
             }
         }
 
-        if (state.reviews.isNotEmpty()) {
-            Section("Por revisar (${state.reviews.size})") { state.reviews.take(5).forEach { ReviewCard(it, state, act, onOpen) } }
-        }
-        if (state.recurring.isNotEmpty()) {
-            Section("Próximos pagos") {
-                state.recurring.take(3).forEach { payment ->
-                    val due = LocalDate.ofEpochDay(payment.nextDueDay)
-                    val missing = state.shortfalls.find { it.recurringId == payment.id }
-                    val account = state.accountLabel(payment.accountId)
-                    Line(
-                        payment.name,
-                        if (missing == null) "${due.short()} · $account" else "${due.short()} · Faltan ${formatMoney(missing.missingMinor)} en $account",
-                        formatMoney(payment.amountMinor),
-                        if (missing == null) MaterialTheme.colorScheme.onSurface else LocalMoneyColors.current.warning,
-                        onClick = onPlan,
-                    )
+        val layout = HomeLayout.of(state.appSettings["home.order"], state.appSettings["home.hidden"])
+        layout.visible.forEach { block ->
+            when (block) {
+                HomeBlock.REVIEWS -> {
+                    if (state.reviews.isNotEmpty()) {
+                        Section("Por revisar (${state.reviews.size})") { state.reviews.take(5).forEach { ReviewCard(it, state, act, onOpen) } }
+                    }
+                }
+                HomeBlock.UPCOMING -> {
+                    if (state.recurring.isNotEmpty()) {
+                        Section("Próximos pagos") {
+                            state.recurring.take(3).forEach { payment ->
+                                val due = LocalDate.ofEpochDay(payment.nextDueDay)
+                                val missing = state.shortfalls.find { it.recurringId == payment.id }
+                                val account = state.accountLabel(payment.accountId)
+                                Line(
+                                    payment.name,
+                                    if (missing == null) "${due.short()} · $account" else "${due.short()} · Faltan ${formatMoney(missing.missingMinor)} en $account",
+                                    formatMoney(payment.amountMinor),
+                                    if (missing == null) MaterialTheme.colorScheme.onSurface else LocalMoneyColors.current.warning,
+                                    onClick = onPlan,
+                                )
+                            }
                 }
             }
-        }
-        if (state.assets.isNotEmpty()) {
-            NetWorthSection(state)
-            InvestmentsSection(state, onInvest)
-        }
-        if (state.movements.isEmpty()) {
-            Section("Movimientos") { Muted("Aquí aparecerá tu próximo pago en cuanto llegue el aviso del banco.") }
-        } else {
-            Breakdown(state, month, summary) { detail = it }
-        }
-        if (state.balances.isNotEmpty()) {
-            Section("Saldos") {
-                val groups = groupAccounts(state.shownAccounts.filter { it.id in state.balances }, state.balances)
-                if (state.balances.size > 1) {
-                    Text(formatMoney(state.balances.values.sum()), Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                    ShareBar(groups)
                 }
-                AccountGroups(groups, state.balances, missing = null, onClick = null)
+                HomeBlock.INVEST -> {
+                    if (state.assets.isNotEmpty()) {
+                        NetWorthSection(state)
+                        InvestmentsSection(state, onInvest)
+                    }
+                }
+                HomeBlock.BREAKDOWN -> {
+                    if (state.movements.isEmpty()) {
+                        Section("Movimientos") { Muted("Aquí aparecerá tu próximo pago en cuanto llegue el aviso del banco.") }
+                    } else {
+                        Breakdown(state, month, summary) { detail = it }
+                    }
+                }
+                HomeBlock.BALANCES -> {
+                    if (state.balances.isNotEmpty()) {
+                        Section("Saldos") {
+                            val groups = groupAccounts(state.shownAccounts.filter { it.id in state.balances }, state.balances)
+                            if (state.balances.size > 1) {
+                                Text(formatMoney(state.balances.values.sum()), Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                                ShareBar(groups)
+                            }
+                            AccountGroups(groups, state.balances, missing = null, onClick = null)
+                }
+            }
+                }
             }
         }
     }

@@ -59,6 +59,27 @@ class MigrationTest {
         }
     }
 
+    @Test fun `every old version opens at the latest one, keeps its movement and accepts new ones`() = runBlocking {
+        (1..6).forEach { version ->
+            val name = "chain$version.db"
+            create(name, version) {
+                execSQL("INSERT INTO account (id, label, openingMinor, openingAt) VALUES ('b100', 'B100', 10000, 5)")
+                execSQL(
+                    "INSERT INTO movement (id, uid, amountMinor, currency, concept, kind, at, accountId, category, categoryByUser, fixed, needsCheck, imported) " +
+                        "VALUES (7, 'u7', -150, 'EUR', 'CAFE EJEMPLO', 'CARD', 10, 'b100', 'FOOD', 1, 0, 0, 0)",
+                )
+            }
+            val db = PiggyDatabase.build(context, name, 1, TimeUnit.MINUTES)
+            val dao = db.dao()
+            val old = dao.movements().single()
+            assertEquals("version $version", listOf("u7", -150L, "", null), listOf(old.uid, old.amountMinor, old.excelNote, old.importBatch))
+            dao.addMovement(old.copy(id = 0, uid = "nuevo", importBatch = "lote", excelNote = "x"))
+            assertEquals("version $version", 2, dao.movements().size)
+            assertEquals(10_000L, dao.accounts().single { it.id == "b100" }.openingMinor)
+            db.close()
+        }
+    }
+
     @Test fun `version 6 keeps its movements and gains the import batch, the note of the workbook and the account number`() = runBlocking {
         create("six.db", 6) {
             execSQL("INSERT INTO account (id, label, openingAt) VALUES ('b100', 'B100', 0)")

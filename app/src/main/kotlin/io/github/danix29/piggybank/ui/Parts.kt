@@ -46,8 +46,13 @@ private val rounded = RoundedCornerShape(16.dp)
 fun Glyph(@DrawableRes id: Int, description: String?, tint: Color = MaterialTheme.colorScheme.onSurface) =
     Icon(painterResource(id), description, tint = tint)
 
+/** What the user typed in the search of the settings. */
+val LocalSearch = androidx.compose.runtime.compositionLocalOf { "" }
+
 @Composable
 fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    // The search of the settings hides the sections that do not match; everywhere else the query is empty.
+    if (!io.github.danix29.piggybank.core.matchesSearch(LocalSearch.current, title)) return
     Column(Modifier.fillMaxWidth().padding(top = 28.dp)) {
         Text(
             title, Modifier.padding(bottom = 10.dp).semantics { heading() },

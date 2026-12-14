@@ -45,6 +45,7 @@ import io.github.danix29.piggybank.core.ruleKey
 import io.github.danix29.piggybank.core.tripTag
 import io.github.danix29.piggybank.core.unitsFromHistory
 import io.github.danix29.piggybank.receipts.ReceiptStore
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.util.UUID
@@ -839,16 +840,20 @@ class Ledger(
     suspend fun startBalance(account: AccountEntity, minor: Long?) = dao.putAccount(account.copy(openingMinor = minor, openingAt = now()))
 
     /** [prefix] is the app it belongs to; without one the account stands on its own. */
-    suspend fun addAccount(prefix: String, label: String, minor: Long?) = change {
+    suspend fun addAccount(prefix: String, label: String, minor: Long?, asOf: LocalDate? = null) = change {
         val id = prefix.ifEmpty { "own" } + "_" + UUID.randomUUID().toString().take(8)
-        dao.putAccount(AccountEntity(id, label.trim(), minor, now()))
+        dao.putAccount(AccountEntity(id, label.trim(), minor, openingAt(asOf)))
     }
 
+    /** "On this day I had X": what happened that day is already inside the figure, so the count starts after it. Never in the future. */
+    private fun openingAt(asOf: LocalDate?): Long =
+        asOf?.plusDays(1)?.atStartOfDay(zone)?.toInstant()?.toEpochMilli()?.minus(1)?.coerceAtMost(now()) ?: now()
+
     /** Without [minor] only the name changes, so the balance keeps counting from where it did. */
-    suspend fun editAccount(id: String, label: String, minor: Long?) = change {
+    suspend fun editAccount(id: String, label: String, minor: Long?, asOf: LocalDate? = null) = change {
         val account = dao.accounts().find { it.id == id } ?: return@change
         val renamed = account.copy(label = label.trim())
-        dao.putAccount(if (minor == null) renamed else renamed.copy(openingMinor = minor, openingAt = now()))
+        dao.putAccount(if (minor == null) renamed else renamed.copy(openingMinor = minor, openingAt = openingAt(asOf)))
         if (renamed.label != account.label) enqueue(dao.movementsOfAccount(id).filter { !it.fromPc })
     }
 
