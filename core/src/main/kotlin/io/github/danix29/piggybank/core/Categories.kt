@@ -52,25 +52,79 @@ fun ruleCovers(rule: String, key: String): Boolean = rule == key ||
 fun ruleInCharge(rules: Collection<String>, key: String): String? =
     if (key in rules) key else rules.filter { ruleCovers(it, key) }.maxByOrNull { it.length }
 
-class Categorizer(private val rules: Map<String, Category>) {
-    /** Order: learned rule, internal movement, transfer, keyword, other. A Bizum is read by its description. */
-    fun categorize(concept: String, kind: Kind): Category {
+/** A rule written by hand. Every condition that is set has to hold; the more of them, the earlier it is tried. */
+data class AdvancedRule(
+    val id: Long,
+    val merchantKey: String? = null,
+    val accountId: String? = null,
+    /** Absolute amounts, in cents. */
+    val minMinor: Long? = null,
+    val maxMinor: Long? = null,
+    val category: Category,
+    val customId: Long? = null,
+) {
+    val specificity: Int get() = listOfNotNull(merchantKey, accountId, minMinor, maxMinor).size
+
+    /** A condition about the amount or the account cannot hold when that is not known. */
+    fun matches(concept: String, kind: Kind, amountMinor: Long?, account: String?): Boolean {
+        if (specificity == 0) return false
+        if (merchantKey != null) {
+            val key = ruleKey(concept, kind)
+            if (key.isEmpty() || !ruleCovers(merchantKey, key)) return false
+        }
+        if (accountId != null && accountId != account) return false
+        if (minMinor != null && (amountMinor == null || kotlin.math.abs(amountMinor) < minMinor)) return false
+        if (maxMinor != null && (amountMinor == null || kotlin.math.abs(amountMinor) > maxMinor)) return false
+        return true
+    }
+}
+
+enum class WhyKind { ADVANCED, LEARNED, KEYWORD, ACCOUNT, DEFAULT }
+
+/** The category chosen, which of the user's own categories it is when it is one, and why. [detail] is the rule or the word. */
+data class Chosen(val category: Category, val customId: Long?, val why: WhyKind, val detail: String = "")
+
+class Categorizer(
+    private val rules: Map<String, Category>,
+    private val advanced: List<AdvancedRule> = emptyList(),
+    /** What an account falls back to when nothing else says what a payment is. */
+    private val accountDefaults: Map<String, Category> = emptyMap(),
+    /** The user's own category learned for a shop. */
+    private val customRules: Map<String, Long> = emptyMap(),
+) {
+    private val ordered = advanced.sortedWith(compareByDescending<AdvancedRule> { it.specificity }.thenBy { it.id })
+
+    fun categorize(concept: String, kind: Kind, amountMinor: Long? = null, accountId: String? = null): Category =
+        choose(concept, kind, amountMinor, accountId).category
+
+    /** Order: rule written by hand, learned rule, internal movement, transfer, keyword, account default, other. A Bizum is read by its description. */
+    fun choose(concept: String, kind: Kind, amountMinor: Long? = null, accountId: String? = null): Chosen {
+        ordered.firstOrNull { it.matches(concept, kind, amountMinor, accountId) }?.let { return Chosen(it.category, it.customId, WhyKind.ADVANCED) }
         val key = ruleKey(concept, kind)
-        if (kind == Kind.BIZUM && key.isEmpty()) return Category.BIZUM
-        learned(key)?.let { return it }
+        if (kind == Kind.BIZUM && key.isEmpty()) return Chosen(Category.BIZUM, null, WhyKind.DEFAULT)
+        learned(key)?.let { (known, category) -> return Chosen(category, customRules[known], WhyKind.LEARNED, known) }
         val text = (if (kind == Kind.BIZUM) bizumReason(concept) else concept).folded()
-        val found = patterns.entries.firstOrNull { (_, pattern) -> pattern.containsMatchIn(text) }?.key
-        return when {
+        val entry = patterns.entries.firstOrNull { (_, pattern) -> pattern.containsMatchIn(text) }
+        val found = entry?.key
+        val word = entry?.value?.find(text)?.value.orEmpty()
+        val result = when {
             kind == Kind.BIZUM -> found?.takeUnless { it.internal } ?: Category.BIZUM
             found?.internal == true || found == Category.SALARY || found == Category.SALES -> found
             kind == Kind.TRANSFER -> Category.TRANSFER
             else -> found ?: Category.OTHER
         }
+        val keyword = found != null && result == found
+        if (!keyword && result == Category.OTHER) accountDefaults[accountId]?.let { return Chosen(it, null, WhyKind.ACCOUNT) }
+        return Chosen(result, null, if (keyword) WhyKind.KEYWORD else WhyKind.DEFAULT, if (keyword) word else "")
     }
 
-    /** Without a rule of its own, only when every one that covers it agrees. */
-    private fun learned(key: String): Category? = rules[key] ?: rules.entries.filter { (known, _) -> ruleCovers(known, key) }
-        .map { it.value }.distinct().singleOrNull()
+    /** Without a rule of its own, only when every one that covers it agrees. Gives the rule that decided as well. */
+    private fun learned(key: String): Pair<String, Category>? {
+        rules[key]?.let { return key to it }
+        val covering = rules.entries.filter { (known, _) -> ruleCovers(known, key) }
+        val only = covering.map { it.value }.distinct().singleOrNull() ?: return null
+        return covering.maxBy { it.key.length }.key to only
+    }
 
     private companion object {
         /** Internal categories go first so they win over the rest. */
@@ -139,9 +193,9 @@ private fun summarize(lines: List<LedgerLine>): MonthSummary {
 
 enum class BudgetLevel { OK, WARNING, EXCEEDED }
 
-fun budgetLevel(spentMinor: Long, limitMinor: Long): BudgetLevel = when {
+fun budgetLevel(spentMinor: Long, limitMinor: Long, warnPercent: Int = 80): BudgetLevel = when {
     limitMinor <= 0 -> BudgetLevel.OK
     spentMinor >= limitMinor -> BudgetLevel.EXCEEDED
-    spentMinor * 100 >= limitMinor * 80 -> BudgetLevel.WARNING
+    spentMinor * 100 >= limitMinor * warnPercent.coerceIn(50, 99) -> BudgetLevel.WARNING
     else -> BudgetLevel.OK
 }
