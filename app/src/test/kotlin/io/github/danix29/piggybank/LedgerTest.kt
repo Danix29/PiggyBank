@@ -228,4 +228,39 @@ class LedgerTest {
         assertEquals(NoticeStatus.UNRECOGNIZED, db.dao().notice(1)!!.status)
         assertTrue(all().isEmpty())
     }
+
+    @Test fun `changing a rule can also change what followed it`() = runBlocking {
+        ledger.ingest(bank("Compra de 1,00 € en TIENDA SOL", key = "a"))
+        ledger.setCategory(only().id, Category.ONLINE)
+        ledger.ingest(bank("Compra de 2,00 € en TIENDA SOL MADRID", at = noon + 5 * minute, key = "b"))
+        ledger.ingest(bank("Compra de 3,00 € en TIENDA SOL", at = noon + 9 * minute, key = "c"))
+        val gift = all().single { it.amountMinor == -300L }
+        db.dao().updateMovement(gift.copy(category = Category.GIFTS, categoryByUser = true))
+        assertEquals(setOf(Category.ONLINE, Category.GIFTS), all().map { it.category }.toSet())
+
+        ledger.changeRule("tienda sol", Category.CLOTHES, older = false)
+        assertEquals(Category.CLOTHES, db.dao().rules().single().category)
+        assertEquals(2, all().count { it.category == Category.ONLINE })
+        db.dao().putRule(io.github.danix29.piggybank.data.RuleEntity("tienda sol", Category.ONLINE))
+        ledger.changeRule("tienda sol", Category.HOBBIES, older = true)
+        assertEquals(mapOf(-100L to Category.HOBBIES, -200L to Category.HOBBIES, -300L to Category.GIFTS), all().associate { it.amountMinor to it.category })
+
+        ledger.deleteRule("tienda sol")
+        assertTrue(db.dao().rules().isEmpty())
+        assertEquals("what was classified stays", 2, all().count { it.category == Category.HOBBIES })
+    }
+
+    @Test fun `a forgotten alias is asked about again`() = runBlocking {
+        suspend fun pair(at: Long) {
+            ledger.ingest(wallet(title = "LA TASCA", at = at))
+            ledger.ingest(bank("Compra de 1,50 € en HOSTELERIA NORTE", at = at + minute))
+        }
+        pair(noon)
+        ledger.resolveReview(all().single { it.reviewOf != null }.id, same = true)
+        pair(noon + 60 * minute)
+        assertEquals("learned", 0, all().count { it.reviewOf != null })
+        ledger.deleteAlias(db.dao().aliases().single())
+        pair(noon + 120 * minute)
+        assertEquals(1, all().count { it.reviewOf != null })
+    }
 }

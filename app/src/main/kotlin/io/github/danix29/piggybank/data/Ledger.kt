@@ -29,6 +29,7 @@ import io.github.danix29.piggybank.core.isPrice
 import io.github.danix29.piggybank.core.matchAsset
 import io.github.danix29.piggybank.core.matchesCharge
 import io.github.danix29.piggybank.core.merchantKey
+import io.github.danix29.piggybank.core.ruleInCharge
 import io.github.danix29.piggybank.core.ruleKey
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -312,6 +313,24 @@ class Ledger(
         if (key.isNotEmpty()) dao.putRule(RuleEntity(key, category))
     }
 
+    /** With [older] the movements that followed the rule change too. */
+    suspend fun changeRule(key: String, category: Category, older: Boolean) = change {
+        val rules = dao.rules()
+        val old = rules.find { it.merchantKey == key } ?: return@change
+        dao.putRule(RuleEntity(key, category))
+        if (!older) return@change
+        followersOf(old, rules, dao.movements()).filter { it.category != category }.forEach {
+            put(it.copy(category = category))
+            settle(it.id)
+        }
+    }
+
+    /** What is already classified stays as it is. */
+    suspend fun deleteRule(key: String) = dao.deleteRule(key)
+
+    /** The two names are asked about again the next time. */
+    suspend fun deleteAlias(alias: AliasEntity) = dao.deleteAlias(alias.first, alias.second)
+
     suspend fun addManual(amountMinor: Long, concept: String, category: Category, accountId: String?, at: Long) = change {
         val id = dao.addMovement(
             MovementEntity(
@@ -510,6 +529,15 @@ class Ledger(
         val before = now() - days * 86_400_000L
         dao.purgeNotices(before)
         dao.purgeAlerts(before)
+    }
+}
+
+/** The ones [rule] is in charge of, except those to which the user gave another category by hand. */
+fun followersOf(rule: RuleEntity, rules: List<RuleEntity>, movements: List<MovementEntity>): List<MovementEntity> {
+    val keys = rules.map { it.merchantKey }
+    return movements.filter {
+        it.transferId == null && (!it.categoryByUser || it.category == rule.category) &&
+            ruleKey(it.concept, it.kind).let { key -> key.isNotEmpty() && ruleInCharge(keys, key) == rule.merchantKey }
     }
 }
 
