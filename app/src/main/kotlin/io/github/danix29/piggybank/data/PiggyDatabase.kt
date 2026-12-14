@@ -12,6 +12,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
 import androidx.room.Upsert
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Source
@@ -89,6 +90,20 @@ interface PiggyDao {
     @Query("SELECT * FROM alias") suspend fun aliases(): List<AliasEntity>
     @Upsert suspend fun putAlias(alias: AliasEntity)
 
+    @Insert suspend fun addAsset(asset: AssetEntity): Long
+    @Update suspend fun updateAsset(asset: AssetEntity)
+    @Query("SELECT * FROM asset WHERE id = :id") suspend fun asset(id: Long): AssetEntity?
+    @Query("SELECT * FROM asset ORDER BY name") suspend fun assets(): List<AssetEntity>
+    @Query("SELECT * FROM asset ORDER BY name") fun observeAssets(): Flow<List<AssetEntity>>
+    @Query("DELETE FROM asset WHERE id = :id") suspend fun deleteAsset(id: Long)
+    @Query("SELECT * FROM movement WHERE assetId = :id") suspend fun movementsOfAsset(id: Long): List<MovementEntity>
+    @Query("UPDATE movement SET assetId = NULL WHERE assetId = :id") suspend fun forgetAsset(id: Long)
+    @Query("UPDATE asset SET accountId = NULL WHERE accountId = :id") suspend fun forgetAccountOfAssets(id: String)
+    @Query("SELECT * FROM asset_rule") suspend fun assetRules(): List<AssetRuleEntity>
+    @Upsert suspend fun putAssetRule(rule: AssetRuleEntity)
+    @Query("DELETE FROM asset_rule WHERE assetId = :id") suspend fun deleteAssetRules(id: Long)
+    @Query("DELETE FROM asset_rule WHERE accountId = :id") suspend fun deleteAssetRulesOfAccount(id: String)
+
     @Query("SELECT * FROM budget") suspend fun budgets(): List<BudgetEntity>
     @Query("SELECT * FROM budget") fun observeBudgets(): Flow<List<BudgetEntity>>
     @Upsert suspend fun putBudget(budget: BudgetEntity)
@@ -126,9 +141,9 @@ suspend fun PiggyDao.monthSpending(month: YearMonth, zone: ZoneId): Map<Category
     entities = [
         NoticeEntity::class, MovementEntity::class, PartEntity::class, AccountEntity::class, RuleEntity::class,
         AliasEntity::class, BudgetEntity::class, RecurringEntity::class, DismissedSuggestionEntity::class,
-        SentAlertEntity::class, OutboxEntity::class,
+        SentAlertEntity::class, OutboxEntity::class, AssetEntity::class, AssetRuleEntity::class,
     ],
-    version = 1,
+    version = 2,
 )
 abstract class PiggyDatabase : RoomDatabase() {
     abstract fun dao(): PiggyDao
@@ -144,11 +159,28 @@ abstract class PiggyDatabase : RoomDatabase() {
     }
 
     companion object {
+        /** Notes and investments. Nothing that already exists changes. */
+        val FROM_1_TO_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) = listOf(
+                "ALTER TABLE `movement` ADD COLUMN `note` TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE `movement` ADD COLUMN `assetId` INTEGER",
+                "CREATE INDEX IF NOT EXISTS `index_movement_assetId` ON `movement` (`assetId`)",
+                "CREATE TABLE IF NOT EXISTS `asset` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, " +
+                    "`type` TEXT NOT NULL, `accountId` TEXT, `isin` TEXT, `symbol` TEXT, `quoteCurrency` TEXT NOT NULL, " +
+                    "`units` REAL NOT NULL, `unitsEstimated` INTEGER NOT NULL, `unitsAt` INTEGER NOT NULL, " +
+                    "`investedMinor` INTEGER NOT NULL, `investedAt` INTEGER NOT NULL, `lastPrice` REAL, `dayChangePct` REAL, " +
+                    "`priceAt` INTEGER NOT NULL, `manualValueMinor` INTEGER)",
+                "CREATE TABLE IF NOT EXISTS `asset_rule` (`accountId` TEXT NOT NULL, `merchantKey` TEXT NOT NULL, " +
+                    "`assetId` INTEGER NOT NULL, PRIMARY KEY(`accountId`, `merchantKey`))",
+            ).forEach(db::execSQL)
+        }
+
         fun open(context: Context): PiggyDatabase = build(context, "piggybank.db", 2, TimeUnit.MINUTES)
 
         /** SQLite frees its caches when nobody uses it and reopens by itself with the next notice. */
         @OptIn(ExperimentalRoomApi::class)
         fun build(context: Context, name: String, idle: Long, unit: TimeUnit): PiggyDatabase =
-            Room.databaseBuilder(context, PiggyDatabase::class.java, name).addCallback(DefaultAccounts).setAutoCloseTimeout(idle, unit).build()
+            Room.databaseBuilder(context, PiggyDatabase::class.java, name).addCallback(DefaultAccounts)
+                .addMigrations(FROM_1_TO_2).setAutoCloseTimeout(idle, unit).build()
     }
 }

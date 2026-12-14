@@ -1,17 +1,22 @@
 package io.github.danix29.piggybank.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import io.github.danix29.piggybank.core.AssetType
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Frequency
+import io.github.danix29.piggybank.core.Holding
 import io.github.danix29.piggybank.core.Kind
 import io.github.danix29.piggybank.core.LedgerLine
 import io.github.danix29.piggybank.core.Money
 import io.github.danix29.piggybank.core.Parsed
+import io.github.danix29.piggybank.core.Quote
 import io.github.danix29.piggybank.core.Reason
 import io.github.danix29.piggybank.core.Recurring
 import io.github.danix29.piggybank.core.Source
+import io.github.danix29.piggybank.core.estimateUnits
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -33,7 +38,7 @@ data class NoticeEntity(
     val movementId: Long? = null,
 )
 
-@Entity(tableName = "movement", indices = [Index("at"), Index("uid", unique = true), Index("reviewOf")])
+@Entity(tableName = "movement", indices = [Index("at"), Index("uid", unique = true), Index("reviewOf"), Index("assetId")])
 data class MovementEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     /** Stable identity used by the synchronization. */
@@ -57,10 +62,17 @@ data class MovementEntity(
     val transferId: Long? = null,
     val recurringId: Long? = null,
     val imported: Boolean = false,
+    /** Typed by the user. */
+    @ColumnInfo(defaultValue = "") val note: String = "",
+    /** Investment this contribution or withdrawal belongs to. */
+    val assetId: Long? = null,
 ) {
     val pending: Boolean get() = reviewOf != null || needsCheck || currency != EUR
     val internal: Boolean get() = transferId != null || category.internal
     val refund: Boolean get() = kind == Kind.CARD && amountMinor > 0
+
+    /** Money that went into the investment; negative when it came back. */
+    val contributedMinor: Long get() = if (pending) 0 else -amountMinor
 
     /** Came from the workbook, which already has it. The app itself only creates UUIDs, also for the rows of a statement. */
     val fromPc: Boolean get() = imported && !uuid.matches(uid)
@@ -98,6 +110,58 @@ data class AccountEntity(
     val openingMinor: Long? = null,
     val openingAt: Long = 0,
 )
+
+/**
+ * An investment. [investedMinor] and [units] work like the balance of an account: what the user typed at [investedAt] and
+ * [unitsAt], plus the contributions after that moment. Zero means that nothing was typed and every contribution counts.
+ */
+@Entity(tableName = "asset")
+data class AssetEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val type: AssetType,
+    val accountId: String? = null,
+    val isin: String? = null,
+    /** Where its price comes from. Without it the value is [manualValueMinor]. */
+    val symbol: String? = null,
+    val quoteCurrency: String = EUR,
+    val units: Double = 0.0,
+    val unitsEstimated: Boolean = true,
+    val unitsAt: Long = 0,
+    val investedMinor: Long = 0,
+    val investedAt: Long = 0,
+    /** In euros, whatever the currency it trades in. */
+    val lastPrice: Double? = null,
+    val dayChangePct: Double? = null,
+    /** When the price was read or the manual value was typed. */
+    val priceAt: Long = 0,
+    val manualValueMinor: Long? = null,
+) {
+    val holding: Holding get() = Holding(type, symbol, units, investedMinor, lastPrice, dayChangePct, manualValueMinor)
+
+    /** The same asset after a contribution made at [at], or after a withdrawal when [minor] is negative. */
+    fun contributed(minor: Long, at: Long): AssetEntity {
+        if (minor == 0L) return this
+        val invested = if (at > investedAt) investedMinor + minor else investedMinor
+        val bought = if (symbol != null && at > unitsAt) estimateUnits(minor, lastPrice) else null
+        return copy(
+            investedMinor = invested,
+            units = if (invested == 0L && investedAt == 0L && unitsAt == 0L) 0.0 else (units + (bought ?: 0.0)).coerceAtLeast(0.0),
+            unitsEstimated = unitsEstimated || bought != null,
+            manualValueMinor = manualValueMinor?.let { if (symbol == null && at > priceAt) (it + minor).coerceAtLeast(0) else it },
+        )
+    }
+
+    /** The first price turns the money already contributed into units. */
+    fun quoted(quote: Quote, at: Long): AssetEntity = copy(
+        lastPrice = quote.price, dayChangePct = quote.dayChangePct, quoteCurrency = quote.currency, priceAt = at,
+        units = if (unitsEstimated && units == 0.0 && investedMinor > 0) estimateUnits(investedMinor, quote.price) ?: 0.0 else units,
+    )
+}
+
+/** Contributions of that shop in that account go to [assetId]. An unknown account is an empty text. */
+@Entity(tableName = "asset_rule", primaryKeys = ["accountId", "merchantKey"])
+data class AssetRuleEntity(val accountId: String, val merchantKey: String, val assetId: Long)
 
 @Entity(tableName = "rule")
 data class RuleEntity(@PrimaryKey val merchantKey: String, val category: Category)
