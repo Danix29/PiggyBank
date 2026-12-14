@@ -152,10 +152,10 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
     /** The workbook already has them, so nothing is queued for synchronization. */
     private suspend fun replaceCategories(incoming: List<ImportedMovement>) {
         val reviewed = incoming.filter { it.category != null }.associate { it.uid to categoryOf(it.category!!)!! }
-        dao.updateMovements(
-            dao.movements().filter { it.transferId == null && reviewed[it.uid].let { new -> new != null && new != it.category } }
-                .map { it.copy(category = reviewed.getValue(it.uid), categoryByUser = true) },
-        )
+        val (invested, rest) = dao.movements().filter { it.transferId == null && reviewed[it.uid].let { new -> new != null && new != it.category } }
+            .map { it.copy(category = reviewed.getValue(it.uid), categoryByUser = true) }.partition { it.assetId != null }
+        dao.updateMovements(rest)
+        invested.forEach { ledger.put(it.copy(assetId = null)) }
     }
 
     /** The generic categories teach nothing: they usually mean that it was never classified. */
