@@ -103,6 +103,7 @@ fun MovementSheet(movement: MovementEntity, state: UiState, act: Act, onClose: (
     var editing by rememberSaveable { mutableStateOf(false) }
     var recurring by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
+    val remove = LocalUndoable.current
     if (editing) return MovementEditor(movement, state, act, onClose)
     if (recurring) return RecurringEditor(draftOf(movement, state), state, act, onClose)
 
@@ -133,7 +134,7 @@ fun MovementSheet(movement: MovementEntity, state: UiState, act: Act, onClose: (
             }
             if (sources.size > 1) TextButton(onClick = { act { unmerge(movement.id) }; onClose() }) { Text("Son pagos distintos: separar") }
             if (movement.transferId != null) TextButton(onClick = { act { unlinkTransfer(movement.id) } }) { Text("No es un traspaso") }
-            TextButton(onClick = { if (deleting) { act { delete(movement.id) }; onClose() } else deleting = true }) {
+            TextButton(onClick = { if (deleting) { remove("Movimiento borrado") { deleteUndoable(movement.id) }; onClose() } else deleting = true }) {
                 Text(if (deleting) "Toca otra vez para borrar" else "Borrar", color = MaterialTheme.colorScheme.error)
             }
         }

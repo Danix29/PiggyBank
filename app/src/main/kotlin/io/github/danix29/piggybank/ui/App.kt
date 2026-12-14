@@ -15,15 +15,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,6 +75,19 @@ fun Root(state: UiState, preferences: Preferences, request: Request? = null, onA
     LaunchedEffect(import.message) { import.message?.let { snackbar.showSnackbar(it) } }
     val act: Act = remember(app) { { block -> app.scope.launch { app.ledger.block() } } }
 
+    val scope = rememberCoroutineScope()
+    val remove: (String, suspend Ledger.() -> (suspend Ledger.() -> Unit)?) -> Unit = remember(app, scope) {
+        { message, block ->
+            app.scope.launch {
+                val undo = app.ledger.block()
+                if (undo != null) scope.launch {
+                    val answer = snackbar.showSnackbar(message, actionLabel = "Deshacer", duration = SnackbarDuration.Short)
+                    if (answer == SnackbarResult.ActionPerformed) app.scope.launch { app.ledger.undo() }
+                }
+            }
+        }
+    }
+    CompositionLocalProvider(LocalUndoable provides remove) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
@@ -107,6 +124,7 @@ fun Root(state: UiState, preferences: Preferences, request: Request? = null, onA
     import.statement?.let { StatementSheet(it, state, onClose = import::discard, onImport = import::save) }
     state.movement(openId)?.let { MovementSheet(it, state, act, onClose = { openId = null }) }
     if (adding) MovementEditor(null, state, act, onClose = { adding = false })
+    }
 }
 
 /** Covers the few seconds until Android closes the app and opens the new version. */
