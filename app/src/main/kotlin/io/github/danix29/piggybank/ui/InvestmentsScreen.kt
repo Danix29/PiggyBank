@@ -133,7 +133,7 @@ fun InvestmentsSection(state: UiState, onOpen: () -> Unit) = Section("Inversione
     Panel(onClick = onOpen) {
         Text(formatMoney(portfolio.valueMinor), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         Gain(portfolio.gainMinor, portfolio.gainPct)
-        portfolio.dayChangeMinor?.let { Muted("Hoy ${formatSigned(it)}") }
+        portfolio.dayChangeMinor?.let { Muted("Última sesión ${formatSigned(it)}") }
     }
     state.assets.sortedByDescending { it.holding.currentValueMinor }.take(3).forEach { asset ->
         val holding = asset.holding
@@ -207,7 +207,7 @@ private fun lastUpdate(assets: List<AssetEntity>, refreshing: Boolean): String {
 private fun Summary(portfolio: Portfolio) = Column(Modifier.padding(top = 12.dp), Arrangement.spacedBy(4.dp)) {
     Text(formatMoney(portfolio.valueMinor), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
     Gain(portfolio.gainMinor, portfolio.gainPct)
-    val day = portfolio.dayChangeMinor?.let { " · Hoy ${formatSigned(it)}" }.orEmpty()
+    val day = portfolio.dayChangeMinor?.let { " · Última sesión ${formatSigned(it)}" }.orEmpty()
     Muted("Aportado ${formatMoney(portfolio.investedMinor)}$day")
 }
 
@@ -222,7 +222,7 @@ private fun AssetPanel(asset: AssetEntity, state: UiState, onClick: () -> Unit) 
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (asset.accountId != null) BankDot(bankOf(asset.accountId))
         val details = listOfNotNull(
-            state.accountLabel(asset.accountId), "Aportado ${formatMoney(holding.investedMinor)}", holding.dayChangePct?.let { "Hoy ${formatChange(it)}" },
+            state.accountLabel(asset.accountId), "Aportado ${formatMoney(holding.investedMinor)}", holding.dayChangePct?.let { "Última sesión ${formatChange(it)}" },
         )
         Muted(details.joinToString(" · "))
     }
