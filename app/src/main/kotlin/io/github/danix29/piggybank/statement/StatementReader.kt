@@ -9,6 +9,7 @@ import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import io.github.danix29.piggybank.core.Statement
 import io.github.danix29.piggybank.core.StatementParser
+import io.github.danix29.piggybank.core.Xlsx
 import io.github.danix29.piggybank.update.readLimited
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -39,7 +40,8 @@ object StatementReader {
     fun read(context: Context, bytes: ByteArray): Statement {
         val statement = when {
             bytes.startsWith("%PDF") -> StatementParser.fromLines(pdfLines(context, bytes))
-            bytes.startsWith("PK") || bytes.startsWith("\u00D0\u00CF") -> throw UnreadableStatement("Es un Excel. Guárdalo como CSV o descarga el extracto en PDF.")
+            bytes.startsWith("PK") -> Xlsx.toCsv(bytes)?.let(StatementParser::fromCsv)
+            bytes.startsWith("\u00D0\u00CF") -> throw UnreadableStatement("Es un Excel antiguo (.xls). Guárdalo como .xlsx o CSV, o descarga el extracto en PDF.")
             else -> StatementParser.fromCsv(text(bytes))
         }
         return statement ?: throw UnreadableStatement("No encuentro movimientos en este archivo.")
