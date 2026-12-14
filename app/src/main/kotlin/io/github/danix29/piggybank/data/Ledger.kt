@@ -484,7 +484,7 @@ class Ledger(
     /** [quotes] are by symbol. An asset edited meanwhile only takes the price of its own symbol. */
     suspend fun applyQuotes(quotes: Map<String, Quote>) = db.withTransaction {
         dao.assets().forEach { asset ->
-            val quote = quotes[asset.symbol] ?: return@forEach
+            val quote = asset.symbol?.let { quotes[it] } ?: return@forEach
             if (isPrice(quote.price)) dao.updateAsset(asset.quoted(quote.copy(dayChangePct = quote.dayChangePct?.takeIf { it.isFinite() }), now()))
         }
     }
