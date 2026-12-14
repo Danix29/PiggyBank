@@ -26,6 +26,11 @@ data class Snapshot(
     val advancedRules: List<AdvancedRuleEntity> = emptyList(),
     val shopNames: List<ShopNameEntity> = emptyList(),
     val settings: List<SettingEntity> = emptyList(),
+    val goals: List<GoalEntity> = emptyList(),
+    val wishes: List<WishEntity> = emptyList(),
+    val debts: List<DebtEntity> = emptyList(),
+    val owed: List<OwedEntity> = emptyList(),
+    val trips: List<TripEntity> = emptyList(),
 ) {
     companion object {
         const val VERSION = 1

@@ -160,6 +160,44 @@ interface PiggyDao {
     @Query("DELETE FROM app_setting WHERE `key` = :key") suspend fun deleteSetting(key: String)
     @Query("DELETE FROM app_setting") suspend fun clearSettings()
     @Insert suspend fun restoreSettings(all: List<SettingEntity>)
+    @Query("SELECT * FROM goal ORDER BY id") suspend fun goals(): List<GoalEntity>
+    @Query("SELECT * FROM goal ORDER BY id") fun observeGoals(): Flow<List<GoalEntity>>
+    @Query("SELECT * FROM goal WHERE id = :id") suspend fun goal(id: Long): GoalEntity?
+    @Upsert suspend fun putGoal(item: GoalEntity): Long
+    @Query("DELETE FROM goal WHERE id = :id") suspend fun deleteGoal(id: Long)
+    @Query("DELETE FROM goal") suspend fun clearGoals()
+    @Insert suspend fun restoreGoals(all: List<GoalEntity>)
+    @Query("SELECT * FROM wish ORDER BY id") suspend fun wishes(): List<WishEntity>
+    @Query("SELECT * FROM wish ORDER BY id") fun observeWishes(): Flow<List<WishEntity>>
+    @Query("SELECT * FROM wish WHERE id = :id") suspend fun wish(id: Long): WishEntity?
+    @Upsert suspend fun putWish(item: WishEntity): Long
+    @Query("DELETE FROM wish WHERE id = :id") suspend fun deleteWish(id: Long)
+    @Query("DELETE FROM wish") suspend fun clearWishes()
+    @Insert suspend fun restoreWishes(all: List<WishEntity>)
+    @Query("SELECT * FROM debt ORDER BY id") suspend fun debts(): List<DebtEntity>
+    @Query("SELECT * FROM debt ORDER BY id") fun observeDebts(): Flow<List<DebtEntity>>
+    @Query("SELECT * FROM debt WHERE id = :id") suspend fun debt(id: Long): DebtEntity?
+    @Upsert suspend fun putDebt(item: DebtEntity): Long
+    @Query("DELETE FROM debt WHERE id = :id") suspend fun deleteDebt(id: Long)
+    @Query("DELETE FROM debt") suspend fun clearDebts()
+    @Insert suspend fun restoreDebts(all: List<DebtEntity>)
+    @Query("SELECT * FROM owed ORDER BY createdAt") suspend fun owedList(): List<OwedEntity>
+    @Query("SELECT * FROM owed ORDER BY createdAt") fun observeOwed(): Flow<List<OwedEntity>>
+    @Query("SELECT * FROM owed WHERE id = :id") suspend fun owed(id: Long): OwedEntity?
+    @Upsert suspend fun putOwed(item: OwedEntity): Long
+    @Query("DELETE FROM owed WHERE id = :id") suspend fun deleteOwed(id: Long)
+    @Query("DELETE FROM owed") suspend fun clearOwed()
+    @Insert suspend fun restoreOwed(all: List<OwedEntity>)
+    @Query("SELECT * FROM trip ORDER BY startDay") suspend fun trips(): List<TripEntity>
+    @Query("SELECT * FROM trip ORDER BY startDay") fun observeTrips(): Flow<List<TripEntity>>
+    @Query("SELECT * FROM trip WHERE id = :id") suspend fun trip(id: Long): TripEntity?
+    @Upsert suspend fun putTrip(item: TripEntity): Long
+    @Query("DELETE FROM trip WHERE id = :id") suspend fun deleteTrip(id: Long)
+    @Query("DELETE FROM trip") suspend fun clearTrips()
+    @Insert suspend fun restoreTrips(all: List<TripEntity>)
+    @Query("UPDATE movement SET debtId = NULL WHERE debtId = :id") suspend fun unlinkDebt(id: Long)
+    @Query("SELECT COALESCE(SUM(-amountMinor), 0) FROM movement WHERE debtId = :id") suspend fun paidOnDebt(id: Long): Long
+    @Query("DELETE FROM movement_tag WHERE tag = :tag") suspend fun deleteTagNamed(tag: String)
     @Query("UPDATE rule SET customId = NULL WHERE customId = :id") suspend fun forgetCustomInRules(id: Long)
     @Query("UPDATE advanced_rule SET customId = NULL WHERE customId = :id") suspend fun forgetCustomInAdvanced(id: Long)
     @Query("UPDATE split SET category = :to WHERE category = :from") suspend fun moveSplits(from: Category, to: Category)
@@ -255,8 +293,9 @@ suspend fun PiggyDao.monthSpending(month: YearMonth, zone: ZoneId): Map<Category
         SentAlertEntity::class, OutboxEntity::class, AssetEntity::class, AssetRuleEntity::class,
         SplitEntity::class, MovementTagEntity::class, ReadingTemplateEntity::class,
         CustomCategoryEntity::class, AdvancedRuleEntity::class, ShopNameEntity::class, SettingEntity::class,
+        GoalEntity::class, WishEntity::class, DebtEntity::class, OwedEntity::class, TripEntity::class,
     ],
-    version = 4,
+    version = 5,
 )
 abstract class PiggyDatabase : RoomDatabase() {
     abstract fun dao(): PiggyDao
@@ -331,12 +370,24 @@ abstract class PiggyDatabase : RoomDatabase() {
             ).forEach(db::execSQL)
         }
 
+        /** Goals, wishes, debts, shared expenses and trips. */
+        val FROM_4_TO_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) = listOf(
+                "ALTER TABLE `movement` ADD COLUMN `debtId` INTEGER",
+                "CREATE TABLE IF NOT EXISTS `goal` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `targetMinor` INTEGER NOT NULL, `savedMinor` INTEGER NOT NULL, `deadlineDay` INTEGER, `accountId` TEXT)",
+                "CREATE TABLE IF NOT EXISTS `wish` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `priceMinor` INTEGER NOT NULL, `priority` INTEGER NOT NULL, `bought` INTEGER NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS `debt` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `startMinor` INTEGER NOT NULL, `installmentMinor` INTEGER NOT NULL, `accountId` TEXT)",
+                "CREATE TABLE IF NOT EXISTS `owed` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `who` TEXT NOT NULL, `amountMinor` INTEGER NOT NULL, `settledMinor` INTEGER NOT NULL, `concept` TEXT NOT NULL, `movementId` INTEGER, `createdAt` INTEGER NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS `trip` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `startDay` INTEGER NOT NULL, `endDay` INTEGER NOT NULL, `budgetMinor` INTEGER)",
+            ).forEach(db::execSQL)
+        }
+
         fun open(context: Context): PiggyDatabase = build(context, "piggybank.db", 2, TimeUnit.MINUTES)
 
         /** SQLite frees its caches when nobody uses it and reopens by itself with the next notice. */
         @OptIn(ExperimentalRoomApi::class)
         fun build(context: Context, name: String, idle: Long, unit: TimeUnit): PiggyDatabase =
             Room.databaseBuilder(context, PiggyDatabase::class.java, name).addCallback(DefaultAccounts)
-                .addMigrations(FROM_1_TO_2, FROM_2_TO_3, FROM_3_TO_4).setAutoCloseTimeout(idle, unit).build()
+                .addMigrations(FROM_1_TO_2, FROM_2_TO_3, FROM_3_TO_4, FROM_4_TO_5).setAutoCloseTimeout(idle, unit).build()
     }
 }

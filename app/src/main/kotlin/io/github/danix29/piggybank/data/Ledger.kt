@@ -27,6 +27,7 @@ import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.core.Statement
 import io.github.danix29.piggybank.core.StatementRow
 import io.github.danix29.piggybank.core.Templates
+import io.github.danix29.piggybank.core.covers
 import io.github.danix29.piggybank.core.estimateUnits
 import io.github.danix29.piggybank.core.following
 import io.github.danix29.piggybank.core.isPrice
@@ -38,6 +39,7 @@ import io.github.danix29.piggybank.core.merchantKey
 import io.github.danix29.piggybank.core.normalizeTag
 import io.github.danix29.piggybank.core.ruleInCharge
 import io.github.danix29.piggybank.core.ruleKey
+import io.github.danix29.piggybank.core.tripTag
 import io.github.danix29.piggybank.receipts.ReceiptStore
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -73,6 +75,7 @@ sealed interface CategoryRef {
 }
 
 const val MAX_CATEGORY_NAME = 24
+const val MAX_PLAN_NAME = 40
 
 data class StatementResult(val added: Int, val known: Int)
 
@@ -295,7 +298,16 @@ class Ledger(
                 put(movement)
             }
         }
+        tagTrips(movement)
         enqueue(listOf(movement))
+    }
+
+    /** A movement inside the dates of a trip gets the tag of the trip, unless it is not spending. */
+    private suspend fun tagTrips(movement: MovementEntity) {
+        if (movement.internal || movement.amountMinor >= 0) return
+        val day = movement.date(zone).toEpochDay()
+        val tags = dao.trips().map { it.toCore() }.filter { it.covers(day) }.map(::tripTag)
+        if (tags.isNotEmpty()) dao.addTags(tags.map { MovementTagEntity(movement.id, it) })
     }
 
     /** What is still pending does not count anywhere, so the sheet must not have it. */
@@ -869,6 +881,7 @@ class Ledger(
         dao.clearMovements(); dao.clearParts(); dao.clearAccounts(); dao.clearRules(); dao.clearAliases(); dao.clearBudgets(); dao.clearRecurring()
         dao.clearDismissed(); dao.clearAssets(); dao.clearAssetRules(); dao.clearNotices(); dao.clearOutbox(); dao.clearSentAlerts(); dao.clearSplits(); dao.clearTags(); dao.clearTemplates()
         dao.clearCustomCategories(); dao.clearAdvancedRules(); dao.clearShopNames(); dao.clearSettings()
+        dao.clearGoals(); dao.clearWishes(); dao.clearDebts(); dao.clearOwed(); dao.clearTrips()
         receipts?.deleteAll()
         dao.restoreAccounts(PiggyDatabase.DefaultAccounts.all)
         hints?.hasPendingNotices = false
@@ -882,7 +895,102 @@ class Ledger(
             budgets = dao.budgets(), recurring = dao.recurring(), dismissed = dao.dismissed(), assets = dao.assets(), assetRules = dao.assetRules(),
             splits = dao.allSplits(), tags = dao.allTags(), templates = dao.templates(),
             customCategories = dao.customCategories(), advancedRules = dao.advancedRules(), shopNames = dao.shopNames(), settings = dao.settings(),
+            goals = dao.goals(), wishes = dao.wishes(), debts = dao.debts(), owed = dao.owedList(), trips = dao.trips(),
         )
+    }
+
+    // ---- goals, wishes, debts, shared expenses and trips
+
+    private fun cleanName(raw: String, max: Int = MAX_PLAN_NAME): String {
+        val name = raw.replace(lineBreaks, " ").trim()
+        require(name.isNotEmpty() && name.length <= max) { "bad name" }
+        return name
+    }
+
+    suspend fun saveGoal(goal: GoalEntity) = change {
+        require(goal.targetMinor > 0 && goal.savedMinor >= 0)
+        dao.putGoal(goal.copy(name = cleanName(goal.name)))
+    }
+
+    /** Adds to (or takes from) what was saved. It never goes below zero. */
+    suspend fun addToGoal(id: Long, deltaMinor: Long) = change {
+        dao.goal(id)?.let { dao.putGoal(it.copy(savedMinor = (it.savedMinor + deltaMinor).coerceAtLeast(0))) }
+    }
+
+    suspend fun deleteGoal(id: Long) = change { dao.deleteGoal(id) }
+
+    suspend fun saveWish(wish: WishEntity) = change {
+        require(wish.priceMinor > 0 && wish.priority in 1..3)
+        dao.putWish(wish.copy(name = cleanName(wish.name)))
+    }
+
+    suspend fun setWishBought(id: Long, bought: Boolean) = change { dao.wish(id)?.let { dao.putWish(it.copy(bought = bought)) } }
+
+    suspend fun deleteWish(id: Long) = change { dao.deleteWish(id) }
+
+    suspend fun saveDebt(debt: DebtEntity) = change {
+        require(debt.startMinor > 0 && debt.installmentMinor >= 0)
+        dao.putDebt(debt.copy(name = cleanName(debt.name)))
+    }
+
+    suspend fun deleteDebt(id: Long) = change { dao.unlinkDebt(id); dao.deleteDebt(id) }
+
+    /** A payment that reduces a debt, or null to unlink it. Only money that left an account can be one. */
+    suspend fun setDebtOf(movementId: Long, debtId: Long?) = change {
+        val movement = dao.movement(movementId) ?: return@change
+        require(debtId == null || (movement.amountMinor < 0 && dao.debt(debtId) != null)) { "not a payment" }
+        put(movement.copy(debtId = debtId))
+        enqueue(listOf(movement))
+    }
+
+    suspend fun addOwed(who: String, amountMinor: Long, concept: String, movementId: Long?) = change {
+        require(amountMinor > 0)
+        require(movementId == null || dao.movement(movementId)?.let { it.amountMinor < 0 } == true) { "not a payment" }
+        dao.putOwed(OwedEntity(who = cleanName(who, MAX_PLAN_NAME), amountMinor = amountMinor, concept = concept.cleanNote(), movementId = movementId, createdAt = now()))
+    }
+
+    /**
+     * An incoming payment settles what somebody owes. It never counts as income: it goes against the payment it
+     * gives back (or, without one, out of the statistics).
+     */
+    suspend fun settleOwed(owedId: Long, incomingId: Long) = change {
+        val owed = dao.owed(owedId) ?: return@change
+        val incoming = dao.movement(incomingId) ?: return@change
+        require(incoming.amountMinor in 1..owed.amountMinor - owed.settledMinor) { "does not fit" }
+        dao.putOwed(owed.copy(settledMinor = owed.settledMinor + incoming.amountMinor))
+        if (owed.movementId != null && dao.movement(owed.movementId) != null) {
+            put(incoming.copy(refundOf = owed.movementId, category = dao.movement(owed.movementId)!!.category, categoryByUser = true))
+            settle(incomingId)
+        } else {
+            put(incoming.copy(excluded = true))
+            settle(incomingId)
+        }
+    }
+
+    /** Paid in cash or by another way: nothing to link. */
+    suspend fun settleOwedAmount(owedId: Long, amountMinor: Long) = change {
+        val owed = dao.owed(owedId) ?: return@change
+        require(amountMinor in 1..owed.amountMinor - owed.settledMinor)
+        dao.putOwed(owed.copy(settledMinor = owed.settledMinor + amountMinor))
+    }
+
+    suspend fun deleteOwed(id: Long) = change { dao.deleteOwed(id) }
+
+    /** Saves a trip and tags what was already spent inside its dates. */
+    suspend fun saveTrip(trip: TripEntity) = change {
+        require(trip.endDay >= trip.startDay && (trip.budgetMinor ?: 1) > 0)
+        val clean = trip.copy(name = cleanName(trip.name))
+        val old = if (clean.id != 0L) dao.trip(clean.id) else null
+        old?.let { dao.deleteTagNamed(tripTag(it.toCore())) }
+        val id = dao.putTrip(clean).takeIf { it > 0 } ?: clean.id
+        val tag = tripTag(clean.copy(id = id).toCore())
+        val covered = dao.movements().filter { !it.internal && it.amountMinor < 0 && clean.copy(id = id).toCore().covers(it.date(zone).toEpochDay()) }
+        dao.addTags(covered.map { MovementTagEntity(it.id, tag) })
+    }
+
+    suspend fun deleteTrip(id: Long) = change {
+        dao.trip(id)?.let { dao.deleteTagNamed(tripTag(it.toCore())) }
+        dao.deleteTrip(id)
     }
 
     /** Replaces everything, or nothing if any row does not fit. The stored notices stay, so they are not read twice. */
@@ -904,6 +1012,7 @@ class Ledger(
         dao.clearAdvancedRules()
         dao.clearShopNames()
         dao.clearSettings()
+        dao.clearGoals(); dao.clearWishes(); dao.clearDebts(); dao.clearOwed(); dao.clearTrips()
         dao.unlinkNotices()
         val known = snapshot.accounts.map { it.id }.toSet()
         dao.restoreAccounts(snapshot.accounts + PiggyDatabase.DefaultAccounts.all.filter { it.id !in known })
@@ -923,6 +1032,8 @@ class Ledger(
         dao.restoreAdvancedRules(snapshot.advancedRules)
         dao.restoreShopNames(snapshot.shopNames)
         dao.restoreSettings(snapshot.settings)
+        dao.restoreGoals(snapshot.goals); dao.restoreWishes(snapshot.wishes); dao.restoreDebts(snapshot.debts)
+        dao.restoreOwed(snapshot.owed); dao.restoreTrips(snapshot.trips)
         // A queued change of a movement that is gone would be read as a deletion, and the sheet should not lose it.
         dao.forgetOutboxUpdates()
         // The sheet may have a later state of the rest.

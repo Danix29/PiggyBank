@@ -81,6 +81,8 @@ data class MovementEntity(
     val receipt: String? = null,
     /** The own category of the user inside [category], when there is one. */
     val subcategory: Long? = null,
+    /** The debt this payment reduces. */
+    val debtId: Long? = null,
 ) {
     val pending: Boolean get() = reviewOf != null || needsCheck || currency != EUR || provisional
     val internal: Boolean get() = transferId != null || category.internal || excluded
@@ -293,3 +295,66 @@ data class SentAlertEntity(@PrimaryKey val alertKey: String, val at: Long)
 /** Pending change for the synchronization; one row per movement, always the latest. */
 @Entity(tableName = "outbox")
 data class OutboxEntity(@PrimaryKey val uid: String, val deleted: Boolean, val changedAt: Long)
+
+/** A saving goal. When it follows an account, the balance of the account is what is saved. */
+@Serializable
+@Entity(tableName = "goal")
+data class GoalEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val targetMinor: Long,
+    val savedMinor: Long = 0,
+    val deadlineDay: Long? = null,
+    val accountId: String? = null,
+)
+
+/** Something to buy some day. Priority 1 is the most wanted. */
+@Serializable
+@Entity(tableName = "wish")
+data class WishEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val priceMinor: Long,
+    val priority: Int = 2,
+    val bought: Boolean = false,
+)
+
+/** A loan or any debt. What is left is [startMinor] minus the payments linked to it. */
+@Serializable
+@Entity(tableName = "debt")
+data class DebtEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val startMinor: Long,
+    val installmentMinor: Long = 0,
+    val accountId: String? = null,
+)
+
+/** Money somebody owes the user for a shared expense. */
+@Serializable
+@Entity(tableName = "owed")
+data class OwedEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val who: String,
+    val amountMinor: Long,
+    val settledMinor: Long = 0,
+    val concept: String = "",
+    /** The payment of the user this comes from. */
+    val movementId: Long? = null,
+    val createdAt: Long = 0,
+) {
+    fun toCore() = io.github.danix29.piggybank.core.Owed(id, who, amountMinor, settledMinor, createdAt)
+}
+
+/** A trip with its own dates and budget. Its movements carry the tag of the trip. */
+@Serializable
+@Entity(tableName = "trip")
+data class TripEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val startDay: Long,
+    val endDay: Long,
+    val budgetMinor: Long? = null,
+) {
+    fun toCore() = io.github.danix29.piggybank.core.Trip(id, name, startDay, endDay, budgetMinor)
+}
