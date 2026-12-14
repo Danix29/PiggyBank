@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -27,13 +28,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.danix29.piggybank.Discreet
 import io.github.danix29.piggybank.R
+import io.github.danix29.piggybank.capture.NoticeListener
 import io.github.danix29.piggybank.core.MonthSummary
 import io.github.danix29.piggybank.core.Reason
+import io.github.danix29.piggybank.core.Silent
+import io.github.danix29.piggybank.core.silentSources
 import io.github.danix29.piggybank.data.EUR
 import io.github.danix29.piggybank.data.MovementEntity
+import io.github.danix29.piggybank.estimateEuroMinor
 import io.github.danix29.piggybank.formatMoney
 import io.github.danix29.piggybank.piggy
 import io.github.danix29.piggybank.short
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -63,6 +70,7 @@ fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> U
 
         ImportCard()
         SetupCard()
+        SilentBanks(state)
 
         if (state.reviews.isNotEmpty()) {
             Section("Por revisar (${state.reviews.size})") { state.reviews.take(5).forEach { ReviewCard(it, state, act, onOpen) } }
@@ -174,6 +182,12 @@ private fun ReviewCard(movement: MovementEntity, state: UiState, act: Act, onOpe
         movement.currency != EUR -> {
             Text("Pago en otra moneda", fontWeight = FontWeight.Medium)
             Text(describe(movement))
+            val client = LocalContext.current.piggy.quotes
+            // The rate is asked for only now, with the app open, and kept for an hour.
+            val estimate by produceState<Long?>(null, movement.currency, movement.amountMinor) {
+                value = client.euroRate(movement.currency)?.let { estimateEuroMinor(movement.amountMinor, movement.currency, it) }
+            }
+            estimate?.let { Text("Unos ${formatMoney(it)} al cambio de hoy", color = LocalMoneyColors.current.warning) }
             Muted("Se completará con el aviso del banco. También puedes poner el importe en euros.")
             TextButton(onClick = { onOpen(movement.id) }) { Text("Poner importe") }
         }
@@ -185,6 +199,26 @@ private fun ReviewCard(movement: MovementEntity, state: UiState, act: Act, onOpe
                 SecondaryButton("Ingreso", onClick = { act { confirmDirection(movement.id, income = true) } })
                 TextButton(onClick = { remove("Movimiento descartado") { deleteUndoable(movement.id) } }) { Text("Descartar") }
             }
+        }
+    }
+}
+
+/** Looked at once when the screen opens, never in the background. */
+@Composable
+private fun SilentBanks(state: UiState) {
+    val app = LocalContext.current.piggy
+    var dismissed by rememberSaveable { mutableStateOf(false) }
+    val silent by produceState(emptyList<Silent>(), state.listening) {
+        value = if (!NoticeListener.isEnabled(app) || !NoticeListener.isAllowed(app)) emptyList() else withContext(Dispatchers.IO) {
+            silentSources(app.ledger.sourceActivity().associate { it.source to (it.lastAt to it.total) }, state.listening, System.currentTimeMillis())
+        }
+    }
+    if (dismissed || silent.isEmpty()) return
+    Section("Sin avisos") {
+        Panel(highlight = true) {
+            silent.forEach { Text("${it.source.label} lleva ${it.days} días sin avisos.", fontWeight = FontWeight.Medium) }
+            Muted("Puede que no hayas pagado con ellos, o que la app haya cambiado sus avisos o los tenga silenciados.")
+            TextButton(onClick = { dismissed = true }) { Text("Entendido") }
         }
     }
 }

@@ -280,4 +280,16 @@ class Phase2LedgerTest {
         assertTrue(activity.getValue(Source.B100) < activity.getValue(Source.SANTANDER))
         assertEquals(1, ledger.sourceActivity().single { it.source == Source.B100 }.total)
     }
+
+    @Test fun `the two legs of a move between accounts of one bank are neither income nor expense`() = runBlocking {
+        notice(Source.B100, "Traspaso a tu Save de 50,00 €", now - 5 * minute, "out")
+        notice(Source.B100, "Traspaso recibido de 50,00 €", now - 4 * minute, "in")
+        val legs = dao.movements()
+        assertEquals(2, legs.size)
+        assertTrue(legs.all { it.internal && it.category == Category.SAVINGS && it.transferId != null })
+        assertEquals(0L, UiState(movements = legs, zone = zone).summary(YearMonth.now(zone)).let { it.income + it.expense })
+        notice(Source.B100, "Ingreso de nómina de 900,00 €", now - 3 * minute, "pay")
+        notice(Source.B100, "Compra de 900,00 € en TIENDA", now - 2 * minute, "shop")
+        assertEquals("an income and a purchase of the same amount are not a move", 2, dao.movements().count { !it.internal })
+    }
 }

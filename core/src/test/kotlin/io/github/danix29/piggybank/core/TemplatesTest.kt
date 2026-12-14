@@ -38,6 +38,11 @@ class TemplatesTest {
         )
     }
 
+    @Test fun `a whole notice can be shared without numbers`() {
+        assertEquals("Compra de {importe} en TIENDA SOL, tarjeta *#, #:# h", Templates.anonymize("Compra de 23,40 € en TIENDA SOL, tarjeta *1234, 10:32 h"))
+        assertEquals("sin importes ni números", Templates.anonymize("sin importes ni números"))
+    }
+
     @Test fun `bad marks give no template`() {
         assertNull(Templates.build(Source.B100, text, range("23,40 €"), range("40 € en PANADERIA"), false))
         assertNull(Templates.build(Source.B100, text, 0 until 5, null, false))

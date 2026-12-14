@@ -143,4 +143,10 @@ class NoticeParserTest {
         assertEquals(Money(-1200), movement(Source.ING, "Pago de 12,00 € en TIENDA").amount)
         assertEquals(Source.entries.size, Source.entries.map { it.packageName }.toSet().size)
     }
+
+    @Test fun `a move between own accounts has a direction`() {
+        assertEquals(Money(-5_000), movement(Source.B100, "Traspaso a tu Save de 50,00 €").amount)
+        assertEquals(Money(5_000), movement(Source.B100, "Traspaso recibido de 50,00 €").amount)
+        assertEquals(Kind.TRANSFER, movement(Source.B100, "Traspaso recibido de 50,00 €").kind)
+    }
 }

@@ -39,11 +39,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -53,8 +55,11 @@ import io.github.danix29.piggybank.Preferences
 import io.github.danix29.piggybank.R
 import io.github.danix29.piggybank.ThemeMode
 import io.github.danix29.piggybank.capture.NoticeListener
+import io.github.danix29.piggybank.core.AmountParser
 import io.github.danix29.piggybank.core.Source
+import io.github.danix29.piggybank.core.Templates
 import io.github.danix29.piggybank.data.AccountEntity
+import io.github.danix29.piggybank.data.NoticeEntity
 import io.github.danix29.piggybank.data.NoticeStatus
 import io.github.danix29.piggybank.formatMoney
 import io.github.danix29.piggybank.parseTypedAmount
@@ -436,16 +441,38 @@ private fun AccountEditor(account: AccountEntity?, state: UiState, act: Act, onC
 }
 
 @Composable
-private fun UnreadSheet(state: UiState, act: Act, onClose: () -> Unit) = Sheet(onClose) {
+private fun UnreadSheet(state: UiState, act: Act, onClose: () -> Unit) {
     val remove = LocalUndoable.current
-    Text("Avisos no usados", style = MaterialTheme.typography.titleLarge)
-    if (state.unread.isEmpty()) Muted("No hay ninguno.")
-    state.unread.sortedBy { it.status != NoticeStatus.UNRECOGNIZED }.take(50).forEach { notice ->
-        Panel(highlight = notice.status == NoticeStatus.UNRECOGNIZED) {
-            Muted(notice.source.label)
-            if (notice.title.isNotBlank()) Text(notice.title, fontWeight = FontWeight.Medium)
-            Text(notice.text)
-            if (notice.status == NoticeStatus.UNRECOGNIZED) TextButton(onClick = { remove("Aviso ignorado") { dismissNoticeUndoable(notice.id) } }) { Text("Ignorar") }
+    val clipboard = LocalClipboardManager.current
+    var teaching by remember { mutableStateOf<NoticeEntity?>(null) }
+    var noting by remember { mutableStateOf<NoticeEntity?>(null) }
+    teaching?.let { return TeachSheet(it, act) { teaching = null } }
+    noting?.let { notice ->
+        val money = AmountParser.findAll(notice.text).firstOrNull()
+        return MovementEditor(
+            null, state, act, prefill = Prefill(money?.takeIf { it.currency == "EUR" }?.minor, notice.title, notice.source.accountId, notice.originAt),
+            onSaved = { act { dismissNotice(notice.id) } }, onClose = { noting = null },
+        )
+    }
+    Sheet(onClose) {
+        Text("Avisos no usados", style = MaterialTheme.typography.titleLarge)
+        if (state.unread.isEmpty()) Muted("No hay ninguno.")
+        state.unread.sortedBy { it.status != NoticeStatus.UNRECOGNIZED }.take(50).forEach { notice ->
+            Panel(highlight = notice.status == NoticeStatus.UNRECOGNIZED) {
+                Muted(notice.source.label)
+                if (notice.title.isNotBlank()) Text(notice.title, fontWeight = FontWeight.Medium)
+                Text(notice.text)
+                if (notice.status == NoticeStatus.UNRECOGNIZED) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { noting = notice }) { Text("Apuntarlo") }
+                        TextButton(onClick = { teaching = notice }) { Text("Enseñar a leerlo") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { clipboard.setText(AnnotatedString("${notice.source.label}: ${Templates.anonymize(notice.text)}")) }) { Text("Copiar sin datos") }
+                        TextButton(onClick = { remove("Aviso ignorado") { dismissNoticeUndoable(notice.id) } }) { Text("Ignorar") }
+                    }
+                }
+            }
         }
     }
 }

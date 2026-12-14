@@ -69,6 +69,15 @@ class QuoteClient(private val now: () -> Long = System::currentTimeMillis, priva
         return rate.price
     }
 
+    /** Euros for one unit of [currency], from the rates kept for an hour. Null when it cannot be known. */
+    suspend fun euroRate(currency: String): Double? = try {
+        if (currency == EUR) 1.0 else rate(currency)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
     private fun ftUrl(isin: String) = "https://markets.ft.com/data/funds/tearsheet/summary?s=$isin:EUR"
     private fun encode(text: String) = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
 

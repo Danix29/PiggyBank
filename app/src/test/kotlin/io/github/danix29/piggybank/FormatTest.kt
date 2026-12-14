@@ -34,4 +34,12 @@ class FormatTest {
         assertEquals(LocalDate.of(2026, 2, 28), parseTypedDate("28/2/2026"))
         assertNull(parseTypedDate("30/02/2026"))
     }
+
+    @Test fun `a payment in dollars or yen is turned into a rough amount in euros`() {
+        assertEquals(1_852L, estimateEuroMinor(2_000, "USD", 0.926))
+        assertEquals("yen has no cents", 600L, estimateEuroMinor(10_000, "JPY", 0.0006))
+        assertEquals(-4_630L, estimateEuroMinor(-5_000, "USD", 0.926))
+        assertEquals(null, estimateEuroMinor(100, "XXXX", 1.0))
+        listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY).forEach { assertEquals(null, estimateEuroMinor(100, "USD", it)) }
+    }
 }
