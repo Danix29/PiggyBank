@@ -57,10 +57,11 @@ fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-fun Panel(modifier: Modifier = Modifier, highlight: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+fun Panel(modifier: Modifier = Modifier, highlight: Boolean = false, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val line = if (highlight) LocalMoneyColors.current.warning else MaterialTheme.colorScheme.outlineVariant
     Column(
-        modifier.fillMaxWidth().padding(bottom = 10.dp).clip(rounded).border(1.dp, line, rounded).padding(16.dp),
+        modifier.fillMaxWidth().padding(bottom = 10.dp).clip(rounded).border(1.dp, line, rounded)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp), content = content,
     )
 }

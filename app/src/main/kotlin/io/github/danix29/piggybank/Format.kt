@@ -30,6 +30,19 @@ fun formatMoney(minor: Long, currency: String = "EUR"): String {
     return money.format.format(minor.toBigDecimal().movePointLeft(money.decimals))
 }
 
+private val percent = ThreadLocal.withInitial {
+    NumberFormat.getPercentInstance(SPANISH).apply { minimumFractionDigits = 2; maximumFractionDigits = 2 }
+}
+
+/** "+1,25 %". The sign is always there, because color alone does not tell everybody a gain from a loss. */
+fun formatChange(percentage: Double): String = (if (percentage > 0) "+" else "") + percent.get()!!.format(percentage / 100)
+
+fun formatSigned(minor: Long): String = (if (minor > 0) "+" else "") + formatMoney(minor)
+
+/** As many decimals as the units have, up to eight. */
+fun formatUnits(units: Double): String =
+    NumberFormat.getNumberInstance(SPANISH).apply { maximumFractionDigits = 8; isGroupingUsed = false }.format(units)
+
 fun LocalDate.short(): String = format(shortDay)
 
 /** Accepts "12", "12,5" and "1.234,56". Returns null for anything that is not a positive amount. */

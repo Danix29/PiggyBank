@@ -42,6 +42,7 @@ import io.github.danix29.piggybank.core.cumulativeSpending
 import io.github.danix29.piggybank.core.dailyTotals
 import io.github.danix29.piggybank.core.monthlySeries
 import io.github.danix29.piggybank.formatMoney
+import io.github.danix29.piggybank.formatSigned
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -87,7 +88,7 @@ fun AnalysisScreen(state: UiState, onOpen: (Long) -> Unit) {
                 LegendKey("Ingresos ${formatMoney(point.income)}", LocalMoneyColors.current.income)
                 LegendKey("Gastos ${formatMoney(point.expense)}", LocalMoneyColors.current.expense)
             }
-            Muted("Neto ${signed(point.net)}", Modifier.padding(bottom = 10.dp))
+            Muted("Neto ${formatSigned(point.net)}", Modifier.padding(bottom = 10.dp))
             IncomeExpenseChart(points, selected) { selected = it }
         }
 
@@ -126,8 +127,6 @@ fun AnalysisScreen(state: UiState, onOpen: (Long) -> Unit) {
     detail?.let { DetailSheet(it, state, onOpen) { detail = null } }
 }
 
-private fun signed(minor: Long) = (if (minor > 0) "+" else "") + formatMoney(minor)
-
 /** Each day shows its net. The sign tells income from expense, so color is never the only clue. */
 @Composable
 private fun MonthCalendar(month: YearMonth, totals: Map<LocalDate, DayTotal>, state: UiState, onOpen: (Long) -> Unit) {
@@ -158,7 +157,7 @@ private fun MonthCalendar(month: YearMonth, totals: Map<LocalDate, DayTotal>, st
     Panel(Modifier.padding(top = 8.dp)) {
         Text(day.format(dayTitle).replaceFirstChar { it.uppercase() }, fontWeight = FontWeight.Medium)
         if (total != null) {
-            Muted("Ingresos ${formatMoney(total.income)} · Gastos ${formatMoney(total.expense)} · Neto ${signed(total.net)}")
+            Muted("Ingresos ${formatMoney(total.income)} · Gastos ${formatMoney(total.expense)} · Neto ${formatSigned(total.net)}")
         }
         val movements = state.movements.filter { it.date(state.zone) == day }
         if (movements.isEmpty()) Muted("Sin movimientos.")
@@ -187,7 +186,7 @@ private fun DayCell(day: LocalDate, total: DayTotal?, largest: Long, chosen: Boo
     Column(
         modifier.height(50.dp).clip(shape).background(fill).border(1.dp, line, shape).clickable(onClick = onClick)
             .clearAndSetSemantics {
-                contentDescription = day.format(dayTitle) + if (total == null) ", sin movimientos" else ", neto ${signed(net)}"
+                contentDescription = day.format(dayTitle) + if (total == null) ", sin movimientos" else ", neto ${formatSigned(net)}"
                 selected = chosen
                 onClick { onClick(); true }
             }.padding(vertical = 5.dp),

@@ -48,6 +48,8 @@ fun Root(state: UiState, preferences: Preferences) {
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
+    var investing by rememberSaveable { mutableStateOf(false) }
+    val prices = rememberPrices(state.assets)
     val act: Act = remember(app) { { block -> app.scope.launch { app.ledger.block() } } }
 
     Scaffold(
@@ -56,14 +58,14 @@ fun Root(state: UiState, preferences: Preferences) {
             NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
                 Tab.entries.forEach {
                     NavigationBarItem(
-                        selected = tab == it, onClick = { tab = it },
+                        selected = tab == it && !investing, onClick = { tab = it; investing = false },
                         icon = { Glyph(it.icon, null) }, label = { Text(it.label, maxLines = 1) },
                     )
                 }
             }
         },
         floatingActionButton = {
-            if (tab == Tab.MOVEMENTS) {
+            if (tab == Tab.MOVEMENTS && !investing) {
                 FloatingActionButton(onClick = { adding = true }) {
                     Glyph(R.drawable.ic_add, "Añadir movimiento", MaterialTheme.colorScheme.onPrimaryContainer)
                 }
@@ -71,12 +73,12 @@ fun Root(state: UiState, preferences: Preferences) {
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            when (tab) {
-                Tab.HOME -> HomeScreen(state, act, onOpen = { openId = it }, onPlan = { tab = Tab.PLANNING })
+            if (investing) InvestmentsScreen(state, prices, act, onClose = { investing = false }) else when (tab) {
+                Tab.HOME -> HomeScreen(state, act, onOpen = { openId = it }, onPlan = { tab = Tab.PLANNING }, onInvest = { investing = true })
                 Tab.MOVEMENTS -> MovementsScreen(state, onOpen = { openId = it })
                 Tab.ANALYSIS -> AnalysisScreen(state, onOpen = { openId = it })
                 Tab.PLANNING -> PlanningScreen(state, act)
-                Tab.SETTINGS -> SettingsScreen(state, preferences, act)
+                Tab.SETTINGS -> SettingsScreen(state, preferences, act, onInvest = { investing = true })
             }
         }
     }
