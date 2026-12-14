@@ -36,6 +36,7 @@ import io.github.danix29.piggybank.SPANISH
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.formatMoney
+import io.github.danix29.piggybank.formatSigned
 import io.github.danix29.piggybank.parseTypedAmount
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -45,18 +46,19 @@ private val dayName = DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM yyyy", SPAN
 
 @Composable
 fun MovementsScreen(state: UiState, onOpen: (Long) -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
-    val days = remember(state, query) {
-        val wanted = query.trim().lowercase()
-        state.movements.filter {
-            wanted.isEmpty() || wanted in "${it.concept} ${it.category.label} ${state.accountLabel(it.accountId)}".lowercase()
-        }.groupBy { it.date(state.zone) }.toList()
-    }
+    var filter by rememberSaveable { mutableStateOf(Filter()) }
+    val found = remember(state, filter) { state.filtered(filter, LocalDate.now(state.zone)) }
+    val days = remember(found) { found.groupBy { it.date(state.zone) }.toList() }
     LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 96.dp)) {
         item {
-            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Buscar") })
+            OutlinedTextField(filter.query, { filter = filter.copy(query = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Buscar") })
+            FilterRow(filter, state) { filter = it }
+            if (filter.isActive && found.isNotEmpty()) {
+                val count = if (found.size == 1) "1 movimiento" else "${found.size} movimientos"
+                Text("$count · Total: ${formatSigned(totalOf(found, filter))}", Modifier.padding(top = 8.dp), fontWeight = FontWeight.Medium)
+            }
         }
-        if (days.isEmpty()) item { Muted(if (query.isBlank()) "Todavía no hay movimientos." else "Sin resultados.", Modifier.padding(top = 24.dp)) }
+        if (days.isEmpty()) item { Muted(if (!filter.isActive) "Todavía no hay movimientos." else "Sin resultados.", Modifier.padding(top = 24.dp)) }
         days.forEach { (day, movements) ->
             item(key = day.toEpochDay()) { Muted(day.format(dayName).replaceFirstChar { it.uppercase() }, Modifier.padding(top = 20.dp, bottom = 4.dp)) }
             items(movements, key = { "m${it.id}" }) { MovementRow(it, state, onClick = { onOpen(it.id) }) }
