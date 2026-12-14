@@ -57,6 +57,7 @@ import io.github.danix29.piggybank.ThemeMode
 import io.github.danix29.piggybank.capture.NoticeListener
 import io.github.danix29.piggybank.core.AmountParser
 import io.github.danix29.piggybank.core.Category
+import io.github.danix29.piggybank.core.HomeLayout
 import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.core.Templates
 import io.github.danix29.piggybank.data.AccountEntity
@@ -74,6 +75,7 @@ import io.github.danix29.piggybank.update.UpdateState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 import kotlin.math.roundToInt
 
 internal fun Context.open(intent: Intent) = runCatching { startActivity(intent) }
@@ -144,7 +146,21 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
     var showRules by rememberSaveable { mutableStateOf(false) }
     var showCategories by rememberSaveable { mutableStateOf(false) }
 
+    var query by rememberSaveable { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 8.dp)) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalSearch provides query) {
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text("Buscar en ajustes") })
+        Section("Pantalla de inicio") {
+            val layout = HomeLayout.of(state.appSettings["home.order"], state.appSettings["home.hidden"])
+            Muted("Oculta o cambia de sitio los bloques de Inicio.")
+            layout.order.forEachIndexed { i, block ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Toggle(block.label, null, block !in layout.hidden) { act { setSetting("home.hidden", layout.toggle(block).hiddenSetting().ifEmpty { null }) } } }
+                    TextButton(enabled = i > 0, onClick = { act { setSetting("home.order", layout.move(block, -1).orderSetting()) } }) { Text("↑") }
+                    TextButton(enabled = i < layout.order.lastIndex, onClick = { act { setSetting("home.order", layout.move(block, 1).orderSetting()) } }) { Text("↓") }
+                }
+            }
+        }
         Section("Tema") { ThemeSlider(preferences.theme) { mode -> settings.change { it.copy(theme = mode) } } }
         Section("Apps que escucho") {
             val context = LocalContext.current
@@ -216,6 +232,7 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
             Line("Borrar todos los datos", "Deja la app como recién instalada", onClick = { wiping = true })
         }
         UpdateSection()
+    }
         Text(
             BuildConfig.VERSION_NAME, Modifier.align(Alignment.End).padding(top = 32.dp),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline,
@@ -443,6 +460,9 @@ private fun AccountEditor(account: AccountEntity?, state: UiState, act: Act, onC
     var removing by rememberSaveable { mutableStateOf(false) }
     var fallback by rememberSaveable { mutableStateOf(account?.defaultCategory) }
     var low by rememberSaveable { mutableStateOf(account?.minBalanceMinor?.let(::typed).orEmpty()) }
+    var asOfText by rememberSaveable { mutableStateOf("") }
+    val asOf = asOfText.trim().takeIf { it.isNotEmpty() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    val asOfBad = asOfText.isNotBlank() && (asOf == null || asOf.isAfter(LocalDate.now()))
     val minor = parseTypedAmount(text)?.let { if (negative) -it else it }
     val nameError = accountNameError(name, account?.id, state.accounts)
 
@@ -458,7 +478,11 @@ private fun AccountEditor(account: AccountEntity?, state: UiState, act: Act, onC
         }
         AmountField(text, "Saldo actual") { text = it }
         Toggle("Saldo negativo", "Para deudas o tarjetas de crédito.", negative) { negative = it }
-        Muted("Copia el saldo que muestra tu banco ahora. Los movimientos siguientes lo actualizarán.")
+        OutlinedTextField(
+            asOfText, { asOfText = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("A fecha (AAAA-MM-DD, vacío = hoy)") },
+            isError = asOfBad, supportingText = { Text(if (asOfBad) "Una fecha válida y que no sea futura." else "«A esta fecha tenía este saldo»: cuenta desde el día siguiente.") },
+        )
+        Muted("Copia el saldo que muestra tu banco. Los movimientos siguientes lo actualizarán.")
         if (account != null) {
             Text("Categoría por defecto", fontWeight = FontWeight.Medium)
             Muted("Para lo que no reconozco de esta cuenta.")
@@ -467,14 +491,14 @@ private fun AccountEditor(account: AccountEntity?, state: UiState, act: Act, onC
         }
         Row {
             Button(
-                enabled = nameError == null && (text.isBlank() || minor != null) && (low.isBlank() || parseTypedAmount(low) != null),
+                enabled = nameError == null && !asOfBad && (text.isBlank() || minor != null) && (low.isBlank() || parseTypedAmount(low) != null),
                 onClick = {
                     // An untouched balance is not a new starting point: it would hide movements still to arrive.
                     val balance = minor?.takeIf { account == null || it != current }
                     val limit = parseTypedAmount(low)
                     act {
-                        if (account == null) addAccount(bank.prefix, name, balance)
-                        else { editAccount(account.id, name, balance); setAccountRules(account.id, fallback, limit) }
+                        if (account == null) addAccount(bank.prefix, name, balance, asOf)
+                        else { editAccount(account.id, name, balance, asOf); setAccountRules(account.id, fallback, limit) }
                     }
                     onClose()
                 },

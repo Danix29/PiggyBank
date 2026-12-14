@@ -4,9 +4,11 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
@@ -14,6 +16,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -71,6 +75,8 @@ fun Root(state: UiState, preferences: Preferences, request: Request? = null, onA
         when (request) {
             is Request.ReadStatement -> if (request.more.isEmpty()) import.read(request.uri) else import.readAll(listOfNotNull(request.uri) + request.more)
             Request.AddMovement -> adding = true
+            Request.OpenInvestments -> investing = true
+            Request.PickStatement -> { investing = false; tab = Tab.SETTINGS }
             null -> return@LaunchedEffect
         }
         onAnswered()
@@ -103,6 +109,7 @@ fun Root(state: UiState, preferences: Preferences, request: Request? = null, onA
         val text = if (result.known == 0) "Añadidos ${result.added} movimientos." else "Añadidos ${result.added} movimientos. ${result.known} ya los tenías."
         offer(text + if (result.unitsUpdated > 0) " Participaciones de ${result.unitsUpdated} fondos puestas." else "", "Deshacer") { undoImport(result.batch!!, result.before) }
     }
+    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
     val loaded = state.accounts.isNotEmpty()
     // One point a day, only when the app is opened: nothing runs in the background.
     LaunchedEffect(loaded) {
@@ -117,7 +124,7 @@ fun Root(state: UiState, preferences: Preferences, request: Request? = null, onA
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
+            if (!wide) NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
                 Tab.entries.forEach {
                     NavigationBarItem(
                         selected = tab == it && !investing, onClick = { tab = it; investing = false },
@@ -134,15 +141,28 @@ fun Root(state: UiState, preferences: Preferences, request: Request? = null, onA
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Row(Modifier.fillMaxSize().padding(padding)) {
+        // Wide screens (a tablet, or the phone on its side) get the navigation at the side and a column that does not stretch.
+        if (wide) NavigationRail(containerColor = MaterialTheme.colorScheme.background) {
+            Tab.entries.forEach {
+                NavigationRailItem(
+                    selected = tab == it && !investing, onClick = { tab = it; investing = false },
+                    icon = { Glyph(it.icon, null) }, label = { Text(it.label, maxLines = 1) },
+                )
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.fillMaxSize().widthIn(max = 840.dp)) {
             if (investing) InvestmentsScreen(state, prices, act, onClose = { investing = false }) else when (tab) {
-                Tab.HOME -> HomeScreen(state, act, onOpen = { openId = it }, onPlan = { tab = Tab.PLANNING }, onInvest = { investing = true })
+                Tab.HOME -> HomeScreen(state, act, onOpen = { openId = it }, onPlan = { tab = Tab.PLANNING }, onInvest = { investing = true }, onSettings = { tab = Tab.SETTINGS })
                 Tab.MOVEMENTS -> MovementsScreen(state, act, onOpen = { openId = it })
                 Tab.ANALYSIS -> AnalysisScreen(state, onOpen = { openId = it })
                 Tab.PLANNING -> PlanningScreen(state, act)
                 Tab.SETTINGS -> SettingsScreen(state, preferences, act, import, onInvest = { investing = true })
             }
             if (import.reading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        }
         }
     }
     if (news) WhatsNewSheet { news = false }

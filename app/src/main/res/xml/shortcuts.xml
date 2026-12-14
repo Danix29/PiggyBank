@@ -14,4 +14,30 @@
             <extra android:name="add_movement" android:value="true" />
         </intent>
     </shortcut>
+    <shortcut
+        android:shortcutId="import_statement"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_add"
+        android:shortcutShortLabel="@string/add_statement"
+        android:shortcutLongLabel="@string/add_statement_long">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="io.github.danix29.piggybank"
+            android:targetClass="io.github.danix29.piggybank.MainActivity">
+            <extra android:name="pick_statement" android:value="true" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_investments"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_add"
+        android:shortcutShortLabel="@string/investments_short"
+        android:shortcutLongLabel="@string/investments_long">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="io.github.danix29.piggybank"
+            android:targetClass="io.github.danix29.piggybank.MainActivity">
+            <extra android:name="open_investments" android:value="true" />
+        </intent>
+    </shortcut>
 </shortcuts>

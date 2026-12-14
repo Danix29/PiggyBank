@@ -55,12 +55,37 @@ class Phase6ScreenTest {
         runBlocking { app.database.dao().addMovement(spend("w1", lastWeek, 4_200)) }
         show()
         compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Tu semana pasada") > 0 }
-        compose.onNodeWithText("Entendido").performClick()
+        compose.onNodeWithText("Entendido").performScrollTo().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Tu semana pasada") == 0 }
         compose.onNodeWithText("Análisis").performClick()
         compose.onNodeWithText("Comparar").performScrollTo().assertExists()
         compose.onNodeWithText("Comercios del año ${LocalDate.now().year}").performScrollTo().assertExists()
         compose.onNodeWithText("Coste real por ámbito").performScrollTo().assertExists()
+    }
+
+    @Test fun `the first steps card shows until it is hidden and the home blocks follow the settings`() {
+        runBlocking { app.database.dao().addMovement(spend("o1", LocalDate.now().minusDays(1), 1_000)) }
+        show()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Para empezar, en tres pasos") > 0 }
+        compose.onNodeWithText("Ocultar").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Para empezar, en tres pasos") == 0 }
+        runBlocking { app.ledger.setSetting("home.hidden", "breakdown,balances") }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithTextCount("Saldos"))
+    }
+
+    @Test fun `big letters do not break the home, the analysis or the settings`() {
+        runBlocking { app.database.dao().addMovement(spend("f1", LocalDate.now().minusDays(1), 1_000)) }
+        compose.setContent {
+            val state by observeUi(app.database.dao()).collectAsState(UiState())
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, 1.8f)) {
+                PiggyTheme(true) { Surface { Root(state, Preferences(lock = false)) } }
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Inicio") > 0 }
+        listOf("Historial", "Análisis", "Plan", "Ajustes").forEach { compose.onNodeWithText(it).performClick(); compose.waitForIdle() }
+        compose.onNodeWithText("Buscar en ajustes").assertExists()
     }
 
     @Test fun `a statement shows its rows and imports only the ones kept`() {

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PiggyBank</string>
+    <string name="add_statement">Add statement</string>
+    <string name="add_statement_long">Import a bank statement</string>
+    <string name="add_movement">Add expense</string>
+    <string name="add_movement_long">Quickly add an expense</string>
+    <string name="investments_short">Investments</string>
+    <string name="investments_long">Open my investments</string>
+    <string name="tile_label">Add expense</string>
+    <string name="whats_new">Weekly summary card on Mondays, with no notification.
+Compare two months or years, trends per category, shop cards and outlier detection.
+Statements: preview and row selection, undo, several files at once, .xlsx files and exact units of your funds.
+Encrypted automatic backup in a folder of your choice, preview and merge before restoring, and CSV or PDF exports.
+Changes made in the Excel come back to the app, an Investments tab, QR pairing, swipe on the history rows and a Quick Settings tile.</string>
+</resources>
