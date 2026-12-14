@@ -32,6 +32,7 @@ import io.github.danix29.piggybank.capture.NoticeListener
 import io.github.danix29.piggybank.core.MonthSummary
 import io.github.danix29.piggybank.core.Reason
 import io.github.danix29.piggybank.core.Silent
+import io.github.danix29.piggybank.core.dailyAllowance
 import io.github.danix29.piggybank.core.silentSources
 import io.github.danix29.piggybank.data.EUR
 import io.github.danix29.piggybank.data.MovementEntity
@@ -68,6 +69,12 @@ fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> U
             Muted("${formatMoney(kotlin.math.abs(change))} ${if (change > 0) "más" else "menos"} de gasto que el mes anterior")
         }
 
+        if (back == 0) {
+            val budget = state.budgetSettings.totalMinor ?: state.budgets.values.sum().takeIf { it > 0 }
+            dailyAllowance(budget ?: 0, summary.expense, LocalDate.now(state.zone))?.let {
+                Muted(if (it >= 0) "Te quedan ${formatMoney(it)} al día este mes" else "Has pasado el presupuesto del mes")
+            }
+        }
         ImportCard()
         SetupCard()
         SilentBanks(state)
