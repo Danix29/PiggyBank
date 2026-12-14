@@ -1,0 +1,71 @@
+package io.github.danix29.piggybank
+
+import android.database.sqlite.SQLiteDatabase
+import androidx.test.core.app.ApplicationProvider
+import io.github.danix29.piggybank.core.AssetType
+import io.github.danix29.piggybank.core.Category
+import io.github.danix29.piggybank.data.AssetEntity
+import io.github.danix29.piggybank.data.AssetRuleEntity
+import io.github.danix29.piggybank.data.PiggyDatabase
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = android.app.Application::class)
+class MigrationTest {
+    private val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+
+    /** The same database an installed version left behind, built from the schema exported back then. */
+    private fun create(name: String, version: Int, fill: SQLiteDatabase.() -> Unit) {
+        context.deleteDatabase(name)
+        val schema = Json.parseToJsonElement(File("schemas/${PiggyDatabase::class.java.name}/$version.json").readText()).jsonObject["database"]!!.jsonObject
+        context.openOrCreateDatabase(name, 0, null).use { db ->
+            schema["entities"]!!.jsonArray.map { it.jsonObject }.forEach { entity ->
+                val table = entity["tableName"]!!.jsonPrimitive.content
+                val indices = entity["indices"]?.jsonArray.orEmpty().map { it.jsonObject["createSql"]!! }
+                (listOf(entity["createSql"]!!) + indices).forEach { db.execSQL(it.jsonPrimitive.content.replace("\${TABLE_NAME}", table)) }
+            }
+            schema["setupQueries"]!!.jsonArray.forEach { db.execSQL(it.jsonPrimitive.content) }
+            db.version = version
+            db.fill()
+        }
+    }
+
+    @Test fun `version 1 keeps everything and gains notes and investments`() = runBlocking {
+        create("old.db", 1) {
+            execSQL("INSERT INTO account (id, label, openingMinor, openingAt) VALUES ('b100', 'B100', 10000, 5)")
+            execSQL(
+                "INSERT INTO movement (id, uid, amountMinor, currency, concept, kind, at, accountId, category, categoryByUser, fixed, needsCheck, imported) " +
+                    "VALUES (7, 'u7', -150, 'EUR', 'CAFE EJEMPLO', 'CARD', 10, 'b100', 'FOOD', 1, 0, 0, 0)",
+            )
+            execSQL("INSERT INTO rule (merchantKey, category) VALUES ('cafe ejemplo', 'FOOD')")
+            execSQL("INSERT INTO outbox (uid, deleted, changedAt) VALUES ('u7', 0, 3)")
+        }
+        // Room compares the result with the entities when it opens, so any difference in the migration fails here.
+        val db = PiggyDatabase.build(context, "old.db", 1, TimeUnit.MINUTES)
+        val dao = db.dao()
+        val movement = dao.movements().single()
+        assertEquals(listOf(7L, "u7", -150L, Category.FOOD, ""), listOf(movement.id, movement.uid, movement.amountMinor, movement.category, movement.note))
+        assertNull(movement.assetId)
+        assertEquals(10_000L, dao.accounts().single().openingMinor)
+        assertEquals(1, dao.rules().size)
+        assertEquals("u7", dao.outbox(5).single().uid)
+        val id = dao.addAsset(AssetEntity(name = "Fondo Ejemplo", type = AssetType.FUND, units = 0.004512, lastPrice = 62.7604))
+        dao.putAssetRule(AssetRuleEntity("b100", "aportacion", id))
+        dao.updateMovement(movement.copy(note = "con Ana", assetId = id))
+        assertEquals(0.004512, dao.asset(id)!!.units, 0.0)
+        assertEquals("con Ana", dao.movementsOfAsset(id).single().note)
+        db.close()
+    }
+}
