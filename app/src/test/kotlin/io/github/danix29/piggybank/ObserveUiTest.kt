@@ -41,7 +41,7 @@ class ObserveUiTest {
         )
         db.dao().addMovements((1L..3L).map(::monthly))
         val scope = CoroutineScope(Dispatchers.IO)
-        val states = observeUi(db.dao(), zone).stateIn(scope, SharingStarted.Eagerly, UiState())
+        val states = observeUi(db.dao(), zone = zone).stateIn(scope, SharingStarted.Eagerly, UiState())
         suspend fun until(check: (UiState) -> Boolean) = withTimeout(5_000) { states.first(check) }
 
         val first = until { it.suggestions.isNotEmpty() }

@@ -30,6 +30,7 @@ import io.github.danix29.piggybank.ui.UpdatingScreen
 import io.github.danix29.piggybank.ui.isDark
 import io.github.danix29.piggybank.ui.observeUi
 import io.github.danix29.piggybank.update.UpdateState
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private const val LOCK_AFTER = 60_000L
@@ -73,7 +74,7 @@ class MainActivity : ComponentActivity() {
                 } else if (locked) {
                     LockScreen(onUnlock = ::unlock)
                 } else {
-                    val flow = remember { observeUi(piggy.database.dao()) }
+                    val flow = remember { observeUi(piggy.database.dao(), piggy.settings.preferences.map { it.sources }) }
                     val state by flow.collectAsStateWithLifecycle(initialValue = UiState())
                     Root(state, preferences)
                 }

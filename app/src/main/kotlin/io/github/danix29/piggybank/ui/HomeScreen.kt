@@ -80,7 +80,7 @@ fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> U
         }
         if (state.balances.isNotEmpty()) {
             Section("Saldos") {
-                val groups = groupAccounts(state.accounts.filter { it.id in state.balances }, state.balances)
+                val groups = groupAccounts(state.shownAccounts.filter { it.id in state.balances }, state.balances)
                 if (state.balances.size > 1) {
                     Text(formatMoney(state.balances.values.sum()), Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                     ShareBar(groups)
