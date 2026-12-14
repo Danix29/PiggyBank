@@ -533,10 +533,40 @@ class Ledger(
 
     suspend fun dismissNotice(id: Long) = dao.dismissNotice(id)
 
-    suspend fun purge(days: Long = 90) {
+    /** Returns how many notices were deleted. The unrecognized ones stay until the user looks at them. */
+    suspend fun purge(days: Long = 90): Int {
         val before = now() - days * 86_400_000L
-        dao.purgeNotices(before)
         dao.purgeAlerts(before)
+        return dao.purgeNotices(before)
+    }
+
+    suspend fun snapshot(): Snapshot = db.withTransaction {
+        Snapshot(
+            accounts = dao.accounts(), movements = dao.movements(), parts = dao.allParts().map { it.copy(noticeId = 0) }, rules = dao.rules(), aliases = dao.aliases(),
+            budgets = dao.budgets(), recurring = dao.recurring(), dismissed = dao.dismissed(), assets = dao.assets(), assetRules = dao.assetRules(),
+        )
+    }
+
+    /** Replaces everything, or nothing if any row does not fit. The stored notices stay, so they are not read twice. */
+    suspend fun restore(snapshot: Snapshot) = change {
+        listOf("movement", "part", "account", "rule", "alias", "budget", "recurring", "dismissed_suggestion", "asset", "asset_rule")
+            .forEach { db.openHelper.writableDatabase.execSQL("DELETE FROM $it") }
+        dao.unlinkNotices()
+        val known = snapshot.accounts.map { it.id }.toSet()
+        dao.restoreAccounts(snapshot.accounts + PiggyDatabase.DefaultAccounts.all.filter { it.id !in known })
+        dao.addMovements(snapshot.movements)
+        dao.restoreParts(snapshot.parts)
+        dao.restoreRules(snapshot.rules)
+        dao.restoreAliases(snapshot.aliases)
+        dao.restoreBudgets(snapshot.budgets)
+        dao.restoreRecurring(snapshot.recurring)
+        dao.restoreDismissed(snapshot.dismissed)
+        dao.restoreAssets(snapshot.assets)
+        dao.restoreAssetRules(snapshot.assetRules)
+        // A queued change of a movement that is gone would be read as a deletion, and the sheet should not lose it.
+        dao.forgetOutboxUpdates()
+        // The sheet may have a later state of the rest.
+        enqueue(snapshot.movements.filter { !it.fromPc })
     }
 }
 

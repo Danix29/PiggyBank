@@ -16,7 +16,9 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Source
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
@@ -39,7 +41,10 @@ interface PiggyDao {
     fun observeUnread(): Flow<List<NoticeEntity>>
     @Query("UPDATE notice SET status = 'IGNORED' WHERE id = :id") suspend fun dismissNotice(id: Long)
     @Query("UPDATE notice SET movementId = :to WHERE movementId = :from") suspend fun moveNotices(from: Long, to: Long?)
-    @Query("DELETE FROM notice WHERE status IN ('DONE', 'IGNORED') AND originAt < :before") suspend fun purgeNotices(before: Long)
+    @Query("DELETE FROM notice WHERE status IN ('DONE', 'IGNORED') AND originAt < :before") suspend fun purgeNotices(before: Long): Int
+    @Query("UPDATE notice SET movementId = NULL") suspend fun unlinkNotices()
+    @Query("SELECT COUNT(*) FROM notice") suspend fun countNotices(): Int
+    @Query("SELECT COUNT(*) FROM movement") suspend fun countMovements(): Int
 
     @Insert suspend fun addMovement(movement: MovementEntity): Long
     @Insert suspend fun addMovements(movements: List<MovementEntity>)
@@ -108,6 +113,18 @@ interface PiggyDao {
     @Query("DELETE FROM asset_rule WHERE assetId = :id") suspend fun deleteAssetRules(id: Long)
     @Query("DELETE FROM asset_rule WHERE accountId = :id") suspend fun deleteAssetRulesOfAccount(id: String)
 
+    @Query("SELECT * FROM part") suspend fun allParts(): List<PartEntity>
+    @Query("SELECT * FROM dismissed_suggestion") suspend fun dismissed(): List<DismissedSuggestionEntity>
+    @Insert suspend fun restoreAccounts(all: List<AccountEntity>)
+    @Insert suspend fun restoreParts(all: List<PartEntity>)
+    @Insert suspend fun restoreRules(all: List<RuleEntity>)
+    @Insert suspend fun restoreAliases(all: List<AliasEntity>)
+    @Insert suspend fun restoreBudgets(all: List<BudgetEntity>)
+    @Insert suspend fun restoreRecurring(all: List<RecurringEntity>)
+    @Insert suspend fun restoreDismissed(all: List<DismissedSuggestionEntity>)
+    @Insert suspend fun restoreAssets(all: List<AssetEntity>)
+    @Insert suspend fun restoreAssetRules(all: List<AssetRuleEntity>)
+
     @Query("SELECT * FROM budget") suspend fun budgets(): List<BudgetEntity>
     @Query("SELECT * FROM budget") fun observeBudgets(): Flow<List<BudgetEntity>>
     @Upsert suspend fun putBudget(budget: BudgetEntity)
@@ -128,6 +145,7 @@ interface PiggyDao {
     @Query("SELECT EXISTS(SELECT 1 FROM outbox)") suspend fun hasOutbox(): Boolean
     @Upsert suspend fun putOutbox(changes: List<OutboxEntity>)
     @Query("SELECT * FROM outbox ORDER BY changedAt LIMIT :limit") suspend fun outbox(limit: Int): List<OutboxEntity>
+    @Query("DELETE FROM outbox WHERE deleted = 0") suspend fun forgetOutboxUpdates()
     @Query("SELECT COUNT(*) FROM outbox") fun observeOutboxSize(): Flow<Int>
     @Query("DELETE FROM outbox WHERE uid = :uid") suspend fun forgetOutbox(uid: String)
     /** Only clears what was sent: a newer change of the same movement stays queued. */
@@ -154,11 +172,18 @@ abstract class PiggyDatabase : RoomDatabase() {
 
     /** One account per bank, plus cash. Balances stay unknown until the user sets them. */
     object DefaultAccounts : Callback() {
-        override fun onCreate(db: SupportSQLiteDatabase) {
-            val accounts = Source.entries.filter { it.accountId != null }.map { it.accountId!! to it.label } + ("cash" to "Efectivo")
-            accounts.forEach { (id, label) ->
-                db.execSQL("INSERT INTO account (id, label, openingAt) VALUES (?, ?, 0)", arrayOf(id, label))
-            }
+        val all = Source.entries.filter { it.accountId != null }.map { AccountEntity(it.accountId!!, it.label) } + AccountEntity("cash", "Efectivo")
+
+        override fun onCreate(db: SupportSQLiteDatabase) = all.forEach {
+            db.execSQL("INSERT INTO account (id, label, openingAt) VALUES (?, ?, 0)", arrayOf(it.id, it.label))
+        }
+    }
+
+    /** Gives back to the phone the space of what was deleted. */
+    suspend fun compact() = withContext(Dispatchers.IO) {
+        openHelper.writableDatabase.run {
+            execSQL("VACUUM")
+            query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
         }
     }
 

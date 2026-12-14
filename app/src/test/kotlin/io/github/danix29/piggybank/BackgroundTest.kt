@@ -9,6 +9,8 @@ import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.core.summarize
 import io.github.danix29.piggybank.data.Ledger
 import io.github.danix29.piggybank.data.MovementEntity
+import io.github.danix29.piggybank.data.NoticeEntity
+import io.github.danix29.piggybank.data.NoticeStatus
 import io.github.danix29.piggybank.data.PiggyDatabase
 import io.github.danix29.piggybank.data.RawNotice
 import io.github.danix29.piggybank.data.SentAlertEntity
@@ -89,6 +91,22 @@ class BackgroundTest {
         delay(400)
         ledger.addManual(-200, "Dos", Category.OTHER, "b100", 2)
         assertEquals(2, seen.await().size)
+        db.close()
+    }
+
+    @Test fun `cleaning gives the space back and keeps recent notices`() = runBlocking {
+        context.deleteDatabase("clean.db")
+        val db = PiggyDatabase.build(context, "clean.db", 1, TimeUnit.MINUTES)
+        val day = 86_400_000L
+        val ledger = Ledger(db, zone, now = { 200 * day })
+        repeat(300) { db.dao().addNotice(NoticeEntity(source = Source.B100, notifKey = "$it", title = "", text = "x".repeat(1_000), originAt = if (it < 290) 100 * day else 180 * day, status = NoticeStatus.DONE)) }
+        db.compact()
+        val file = context.getDatabasePath("clean.db")
+        val before = file.length()
+        assertEquals(290, ledger.purge(30))
+        db.compact()
+        assertEquals(10, db.dao().countNotices())
+        assertTrue("${file.length()} < $before", file.length() < before / 3)
         db.close()
     }
 

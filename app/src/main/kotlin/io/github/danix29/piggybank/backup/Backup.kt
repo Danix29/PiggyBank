@@ -1,0 +1,91 @@
+package io.github.danix29.piggybank.backup
+
+import io.github.danix29.piggybank.core.isPrice
+import io.github.danix29.piggybank.data.Snapshot
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.security.GeneralSecurityException
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+
+/** [message] is written for the user. */
+class UnreadableBackup(message: String) : Exception(message)
+
+/**
+ * File: "PGBK", format (1 byte), salt (16), IV (12) and the data in JSON, encrypted with AES-GCM.
+ * GCM also covers the header, so nothing in the file can be changed without noticing.
+ */
+object Backup {
+    const val EXTENSION = "piggybank"
+    const val MIN_PASSWORD = 8
+    const val MAX_BYTES = 20L * 1024 * 1024
+    private const val FORMAT: Byte = 1
+    private const val SALT = 16
+    private const val IV = 12
+    private const val TAG_BITS = 128
+    private const val ITERATIONS = 210_000
+    private val mark = "PGBK".encodeToByteArray()
+    private val header = mark.size + 1 + SALT + IV
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    fun seal(snapshot: Snapshot, password: CharArray): ByteArray {
+        require(password.size >= MIN_PASSWORD)
+        val random = SecureRandom()
+        val salt = ByteArray(SALT).also(random::nextBytes)
+        val iv = ByteArray(IV).also(random::nextBytes)
+        val head = mark + FORMAT + salt + iv
+        val cipher = Cipher.getInstance(MODE).apply { init(Cipher.ENCRYPT_MODE, key(password, salt), GCMParameterSpec(TAG_BITS, iv)); updateAAD(head) }
+        val sealed = head + cipher.doFinal(json.encodeToString(snapshot).encodeToByteArray())
+        if (sealed.size > MAX_BYTES) throw UnreadableBackup("Hay demasiados datos para una sola copia.")
+        return sealed
+    }
+
+    /** Everything is decrypted and checked here, before touching what the phone has. */
+    fun open(file: ByteArray, password: CharArray): Snapshot {
+        if (file.size > MAX_BYTES) throw UnreadableBackup("El archivo pesa más de 20 MB.")
+        if (file.size <= header || !file.copyOf(mark.size).contentEquals(mark)) throw UnreadableBackup("No es una copia de PiggyBank.")
+        if (file[mark.size] != FORMAT) throw newer()
+        val salt = file.copyOfRange(mark.size + 1, mark.size + 1 + SALT)
+        val text = try {
+            val cipher = Cipher.getInstance(MODE)
+            cipher.init(Cipher.DECRYPT_MODE, key(password, salt), GCMParameterSpec(TAG_BITS, file, header - IV, IV))
+            cipher.updateAAD(file, 0, header)
+            cipher.doFinal(file, header, file.size - header).decodeToString()
+        } catch (_: GeneralSecurityException) {
+            throw UnreadableBackup("La contraseña no es correcta o el archivo está dañado.")
+        }
+        val snapshot = runCatching { json.decodeFromString<Snapshot>(text) }.getOrNull() ?: throw newer()
+        if (snapshot.version != Snapshot.VERSION) throw newer()
+        if (!isSound(snapshot)) throw UnreadableBackup("La copia está incompleta. No se ha cambiado nada.")
+        return snapshot
+    }
+
+    private fun newer() = UnreadableBackup("La copia es de una versión más nueva. Actualiza PiggyBank y vuelve a intentarlo.")
+
+    /** Every reference leads somewhere and every figure can be used. */
+    private fun isSound(s: Snapshot): Boolean {
+        fun <T> unique(values: List<T>) = values.toSet().size == values.size
+        val movements = s.movements.map { it.id }.toSet()
+        val assets = s.assets.map { it.id }.toSet()
+        return unique(s.accounts.map { it.id }) && unique(s.movements.map { it.id }) && unique(s.movements.map { it.uid }) && unique(s.assets.map { it.id }) &&
+            s.parts.all { it.movementId in movements } && s.movements.all { (it.assetId == null || it.assetId in assets) && it.uid.isNotBlank() } &&
+            s.assetRules.all { it.assetId in assets } &&
+            s.assets.all { it.units.isFinite() && it.units >= 0 && (it.lastPrice == null || isPrice(it.lastPrice)) && it.dayChangePct?.isFinite() != false }
+    }
+
+    private const val MODE = "AES/GCM/NoPadding"
+
+    private fun key(password: CharArray, salt: ByteArray): SecretKey {
+        val spec = PBEKeySpec(password, salt, ITERATIONS, 256)
+        try {
+            return SecretKeySpec(SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded, "AES")
+        } finally {
+            spec.clearPassword()
+        }
+    }
+}
