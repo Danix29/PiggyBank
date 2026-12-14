@@ -5,10 +5,12 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Kind
 import io.github.danix29.piggybank.core.Reason
+import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.core.summarize
 import io.github.danix29.piggybank.data.Ledger
 import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.data.PiggyDatabase
+import io.github.danix29.piggybank.data.RawNotice
 import io.github.danix29.piggybank.data.SentAlertEntity
 import io.github.danix29.piggybank.data.balances
 import io.github.danix29.piggybank.data.currentBalances
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -98,6 +101,49 @@ class BackgroundTest {
         ledger.purge()
         assertTrue("purged, so it can be added again", db.dao().addSentAlert(SentAlertEntity("old", 1)) != -1L)
         assertEquals(-1L, db.dao().addSentAlert(SentAlertEntity("recent", 1)))
+        db.close()
+    }
+
+    /** The real application, whose start is called by hand. */
+    class ColdApp : PiggyApp() {
+        override fun startBackgroundWork() = Unit
+    }
+
+    @Test
+    @Config(application = ColdApp::class)
+    fun `starting without pending work does not open the database`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<ColdApp>()
+        val file = app.getDatabasePath("piggybank.db")
+        app.hints.isFirstStart(BuildConfig.VERSION_CODE)
+        app.hints.hasPendingNotices = false
+        app.hints.hasPendingOutbox = false
+        app.resumePending()
+        assertFalse(file.exists())
+        app.hints.hasPendingNotices = true
+        app.resumePending()
+        assertTrue(file.exists())
+        assertFalse("nothing was really waiting", app.hints.hasPendingNotices)
+    }
+
+    @Test
+    @Config(application = ColdApp::class)
+    fun `pending work is remembered until it is done`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<ColdApp>()
+        assertTrue("unknown counts as pending", app.hints.hasPendingNotices && app.hints.hasPendingOutbox)
+        assertTrue(app.hints.isFirstStart(1))
+        assertFalse(app.hints.isFirstStart(1))
+        assertTrue("an update checks again", app.hints.isFirstStart(2))
+
+        val db = memory()
+        val ledger = Ledger(db, zone, hints = app.hints)
+        app.hints.hasPendingNotices = false
+        app.hints.hasPendingOutbox = false
+        val notice = RawNotice(Source.B100, "k", "", "Compra de 1,50 € en TIENDA", 1)
+        ledger.ingest(notice)
+        assertFalse(app.hints.hasPendingNotices)
+        assertTrue(app.hints.hasPendingOutbox)
+        ledger.ingest(notice)
+        assertFalse("a notice read again is not new work", app.hints.hasPendingNotices)
         db.close()
     }
 

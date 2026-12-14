@@ -1,6 +1,7 @@
 package io.github.danix29.piggybank.data
 
 import androidx.room.withTransaction
+import io.github.danix29.piggybank.WorkHints
 import io.github.danix29.piggybank.core.Alias
 import io.github.danix29.piggybank.core.Categorizer
 import io.github.danix29.piggybank.core.Category
@@ -36,6 +37,7 @@ class Ledger(
     private val db: PiggyDatabase,
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val now: () -> Long = System::currentTimeMillis,
+    private val hints: WorkHints? = null,
     private val onChange: suspend () -> Unit = {},
 ) {
     private val dao = db.dao()
@@ -55,6 +57,7 @@ class Ledger(
                     (it.status == NoticeStatus.DONE || (it.title == raw.title && it.text == raw.text))
             }
             if (isNew) {
+                hints?.hasPendingNotices = true
                 dao.addNotice(
                     NoticeEntity(source = raw.source, notifKey = raw.key, title = raw.title, text = raw.text, originAt = raw.originAt),
                 )
@@ -67,6 +70,7 @@ class Ledger(
     suspend fun processPending() {
         val ids = dao.pendingNotices()
         ids.forEach { id -> db.withTransaction { process(id) } }
+        hints?.hasPendingNotices = dao.hasPendingNotices()
         if (ids.isNotEmpty()) onChange()
     }
 
@@ -175,7 +179,14 @@ class Ledger(
                 dao.updateMovement(movement)
             }
         }
-        dao.putOutbox(OutboxEntity(movement.uid, deleted = movement.pending, changedAt = stamp()))
+        enqueue(listOf(movement))
+    }
+
+    /** What is still pending does not count anywhere, so the sheet must not have it. */
+    private suspend fun enqueue(movements: List<MovementEntity>, deleted: Boolean = false) {
+        if (movements.isEmpty()) return
+        hints?.hasPendingOutbox = true
+        dao.putOutbox(movements.map { OutboxEntity(it.uid, deleted = deleted || it.pending, changedAt = stamp()) })
     }
 
     private suspend fun change(block: suspend () -> Unit) {
@@ -270,7 +281,7 @@ class Ledger(
 
     private suspend fun remove(movement: MovementEntity) {
         dao.deleteMovement(movement)
-        dao.putOutbox(OutboxEntity(movement.uid, deleted = true, changedAt = stamp()))
+        enqueue(listOf(movement), deleted = true)
     }
 
     /** Gives a captured movement the identity it already has in the imported data. */
@@ -308,7 +319,7 @@ class Ledger(
             )
         }
         dao.addMovements(new)
-        dao.putOutbox(new.map { OutboxEntity(it.uid, deleted = false, changedAt = stamp()) })
+        enqueue(new)
         val last = statement.lastBalance
         if (updateBalance && last != null) {
             val later = present.values.flatten().filter { (movement, day) -> !movement.imported && !movement.pending && day >= statement.rows.last().date }
@@ -334,9 +345,7 @@ class Ledger(
         val account = dao.accounts().find { it.id == id } ?: return@change
         val renamed = account.copy(label = label.trim())
         dao.putAccount(if (minor == null) renamed else renamed.copy(openingMinor = minor, openingAt = now()))
-        if (renamed.label != account.label) {
-            dao.putOutbox(dao.movementsOfAccount(id).filter { !it.fromPc }.map { OutboxEntity(it.uid, deleted = it.pending, changedAt = stamp()) })
-        }
+        if (renamed.label != account.label) enqueue(dao.movementsOfAccount(id).filter { !it.fromPc })
     }
 
     /** Its movements stay, without account. The ones that receive notices cannot be removed. */

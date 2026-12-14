@@ -30,7 +30,8 @@ open class PiggyApp : Application(), Configuration.Provider {
     val database by lazy { PiggyDatabase.open(this) }
     val alerts by lazy { Alerts(this, database, settings) }
     val bridge by lazy { BridgeStore(this) }
-    val ledger by lazy { Ledger(database, onChange = { alerts.check(); syncPending() }) }
+    val hints by lazy { WorkHints(this) }
+    val ledger by lazy { Ledger(database, hints = hints, onChange = { alerts.check(); syncPending() }) }
     val importFile get() = File(getExternalFilesDir(null), ImportFile.NAME)
     val updater by lazy { Updater(this, scope) }
 
@@ -45,14 +46,21 @@ open class PiggyApp : Application(), Configuration.Provider {
         get() = Configuration.Builder().setMinimumLoggingLevel(Log.WARN).build()
 
     private suspend fun syncPending(policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE) {
-        if (bridge.isPaired && database.dao().hasOutbox()) SyncWorker.request(this, policy = policy)
+        if (!bridge.isPaired) return
+        val waiting = database.dao().hasOutbox()
+        hints.hasPendingOutbox = waiting
+        if (waiting) SyncWorker.request(this, policy = policy)
     }
 
     protected open fun startBackgroundWork() {
-        scope.launch {
-            ledger.processPending()
-            resumeSync()
-        }
+        scope.launch { resumePending() }
+    }
+
+    /** Finishes what an earlier process left halfway. Without anything pending the database is not even opened. */
+    suspend fun resumePending() {
+        val first = hints.isFirstStart(BuildConfig.VERSION_CODE)
+        if (first || hints.hasPendingNotices) ledger.processPending()
+        if (first || hints.hasPendingOutbox) resumeSync()
     }
 
     /** Picks up what an earlier failure left behind, without disturbing a send already scheduled. */

@@ -33,6 +33,7 @@ interface PiggyDao {
     @Query("SELECT * FROM notice WHERE id = :id") suspend fun notice(id: Long): NoticeEntity?
     @Query("SELECT * FROM notice WHERE notifKey = :key") suspend fun noticesByKey(key: String): List<NoticeEntity>
     @Query("SELECT id FROM notice WHERE status = 'PENDING' ORDER BY originAt, id") suspend fun pendingNotices(): List<Long>
+    @Query("SELECT EXISTS(SELECT 1 FROM notice WHERE status = 'PENDING')") suspend fun hasPendingNotices(): Boolean
     @Query("SELECT * FROM notice WHERE status IN ('UNRECOGNIZED', 'IGNORED') ORDER BY originAt DESC LIMIT 200")
     fun observeUnread(): Flow<List<NoticeEntity>>
     @Query("UPDATE notice SET status = 'IGNORED' WHERE id = :id") suspend fun dismissNotice(id: Long)
@@ -106,7 +107,6 @@ interface PiggyDao {
     @Query("DELETE FROM sent_alert WHERE at < :before") suspend fun purgeAlerts(before: Long)
 
     @Query("SELECT EXISTS(SELECT 1 FROM outbox)") suspend fun hasOutbox(): Boolean
-    @Upsert suspend fun putOutbox(change: OutboxEntity)
     @Upsert suspend fun putOutbox(changes: List<OutboxEntity>)
     @Query("SELECT * FROM outbox ORDER BY changedAt LIMIT :limit") suspend fun outbox(limit: Int): List<OutboxEntity>
     @Query("SELECT COUNT(*) FROM outbox") fun observeOutboxSize(): Flow<Int>

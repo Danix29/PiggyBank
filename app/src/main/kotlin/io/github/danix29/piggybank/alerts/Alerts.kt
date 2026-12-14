@@ -53,8 +53,8 @@ class Alerts(private val context: Context, private val db: PiggyDatabase, privat
     }
 
     suspend fun warnIfNotSynced(bridge: BridgeStore) {
-        val waiting = db.dao().outbox(1).isNotEmpty() && System.currentTimeMillis() - bridge.lastSuccess > TWO_DAYS
-        if (bridge.isPaired && waiting && canNotify()) {
+        if (!bridge.isPaired || !canNotify() || System.currentTimeMillis() - bridge.lastSuccess <= TWO_DAYS) return
+        if (db.dao().hasOutbox()) {
             show(SYSTEM, "sync", "PiggyBank no puede sincronizar", "Lleva más de dos días sin enviar los movimientos a tu hoja.")
         }
     }
