@@ -143,7 +143,7 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act) {
             }
         }
         Section("Cuentas y saldos") {
-            AccountGroups(groupAccounts(state.accounts, state.balances), state.balances, missing = "Poner saldo") { account = it }
+            AccountGroups(groupAccounts(state.shownAccounts, state.balances), state.balances, missing = "Poner saldo") { account = it }
             SecondaryButton("Añadir cuenta") { adding = true }
         }
         StatementSection(state)

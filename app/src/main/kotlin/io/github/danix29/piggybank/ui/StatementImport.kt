@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -22,7 +23,9 @@ import io.github.danix29.piggybank.piggy
 import io.github.danix29.piggybank.short
 import io.github.danix29.piggybank.statement.StatementReader
 import io.github.danix29.piggybank.statement.UnreadableStatement
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 private const val RECENT_DAYS = 7L
@@ -34,6 +37,7 @@ fun isRecent(statement: Statement, today: LocalDate): Boolean = statement.lastBa
 fun StatementSection(state: UiState) {
     val context = LocalContext.current
     val app = context.piggy
+    val scope = rememberCoroutineScope()
     var statement by remember { mutableStateOf<Statement?>(null) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     var reading by remember { mutableStateOf(false) }
@@ -41,9 +45,9 @@ fun StatementSection(state: UiState) {
     fun read(uri: Uri) {
         reading = true
         message = null
-        app.scope.launch {
+        scope.launch {
             try {
-                statement = StatementReader.read(app, uri)
+                statement = withContext(Dispatchers.IO) { StatementReader.read(app, uri) }
             } catch (e: UnreadableStatement) {
                 message = e.message
             } finally {
@@ -63,13 +67,15 @@ fun StatementSection(state: UiState) {
     statement?.let { read ->
         StatementSheet(read, state, onClose = { statement = null }) { accountId, updateBalance ->
             statement = null
+            // Not tied to the screen: leaving it halfway must not cancel the import.
             app.scope.launch {
                 val result = runCatching { app.ledger.importStatement(accountId, read, updateBalance) }.getOrNull()
-                message = when {
+                val outcome = when {
                     result == null -> "No se ha podido importar. No se ha cambiado nada."
                     result.known == 0 -> "Añadidos ${result.added} movimientos."
                     else -> "Añadidos ${result.added} movimientos. ${result.known} ya los tenías."
                 }
+                withContext(Dispatchers.Main) { message = outcome }
             }
         }
     }
@@ -92,7 +98,7 @@ private fun StatementSheet(statement: Statement, state: UiState, onClose: () -> 
         }
         if (statement.skipped > 0) Muted("${statement.skipped} en otra moneda o sin completar no se añadirán.")
         Text("¿En qué cuenta?", fontWeight = FontWeight.Medium)
-        Choices(groupAccounts(state.accounts, state.balances).flatMap { it.accounts }, state.accounts.find { it.id == account }, { it.label }, icon = { BankDot(bankOf(it.id)) }) { account = it.id }
+        Choices(groupAccounts(state.shownAccounts, state.balances).flatMap { it.accounts }, state.accounts.find { it.id == account }, { it.label }, icon = { BankDot(bankOf(it.id)) }) { account = it.id }
         if (last != null) {
             Toggle("Actualizar el saldo", "A ${formatMoney(last)}, el último del extracto.", updateBalance) { updateBalance = it }
         }

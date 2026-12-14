@@ -147,7 +147,7 @@ fun MovementEditor(movement: MovementEntity?, state: UiState, act: Act, onClose:
         AmountField(amount, "Importe") { amount = it }
         OutlinedTextField(concept, { concept = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Concepto") })
         DateField(date) { date = it }
-        Choices(groupAccounts(state.accounts, state.balances).flatMap { it.accounts }, state.accounts.find { it.id == account }, { it.label }, icon = { BankDot(bankOf(it.id)) }) { account = it.id }
+        Choices(groupAccounts(state.shownAccounts, state.balances).flatMap { it.accounts }, state.accounts.find { it.id == account }, { it.label }, icon = { BankDot(bankOf(it.id)) }) { account = it.id }
         if (movement == null) Choices(Category.entries, category, { "${it.icon} ${it.label}" }) { category = it }
         Row {
             Button(

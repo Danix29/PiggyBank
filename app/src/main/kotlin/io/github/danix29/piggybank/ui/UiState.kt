@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import java.time.LocalDate
 import java.time.YearMonth
@@ -40,7 +41,10 @@ data class UiState(
     val suggestions: List<Suggestion> = emptyList(),
     val unread: List<NoticeEntity> = emptyList(),
     val zone: ZoneId = ZoneId.systemDefault(),
+    val listening: Set<Source> = Source.entries.toSet(),
 ) {
+    /** The ones worth showing. [accounts] keeps them all, because a hidden account still owns its name. */
+    val shownAccounts: List<AccountEntity> = visibleAccounts(accounts, movements.mapNotNullTo(mutableSetOf()) { it.accountId }, listening)
     val reviews: List<MovementEntity> = movements.filter { it.pending }
     private val byId = movements.associateBy { it.id }
     fun movement(id: Long?): MovementEntity? = byId[id]
@@ -82,7 +86,9 @@ private class Memo<T> {
 }
 
 /** Each table is read once and, thanks to distinctUntilChanged, keeps the same list until its content changes. */
-fun observeUi(dao: PiggyDao, zone: ZoneId = ZoneId.systemDefault(), daysAhead: Int = 7): Flow<UiState> = flow {
+fun observeUi(
+    dao: PiggyDao, listening: Flow<Set<Source>> = flowOf(Source.entries.toSet()), zone: ZoneId = ZoneId.systemDefault(), daysAhead: Int = 7,
+): Flow<UiState> = flow {
     val ledger = combine(
         dao.observeMovements().distinctUntilChanged(), dao.observePartSources().distinctUntilChanged(), dao.observeAccounts().distinctUntilChanged(),
     ) { movements, parts, accounts ->
@@ -95,12 +101,12 @@ fun observeUi(dao: PiggyDao, zone: ZoneId = ZoneId.systemDefault(), daysAhead: I
     val balanceMemo = Memo<Map<String, Long>>()
     val suggestionMemo = Memo<List<Suggestion>>()
     emitAll(
-        combine(ledger, plan, dao.observeUnread().distinctUntilChanged()) { l, p, unread ->
+        combine(ledger, plan, dao.observeUnread().distinctUntilChanged(), listening.distinctUntilChanged()) { l, p, unread, sources ->
             val today = LocalDate.now(zone)
             val balances = balanceMemo.of(l.accounts, l.movements) { balances(l.accounts, l.movements) }
             UiState(
                 movements = l.movements, sources = l.sources, accounts = l.accounts, balances = balances,
-                budgets = p.budgets, recurring = p.recurring, unread = unread, zone = zone,
+                budgets = p.budgets, recurring = p.recurring, unread = unread, zone = zone, listening = sources,
                 shortfalls = shortfalls(balances, p.recurring.map { it.toCore() }, today, daysAhead),
                 suggestions = suggestionMemo.of(l.movements, p.recurring, p.dismissed) { suggestions(l.movements, p, today, zone) },
             )

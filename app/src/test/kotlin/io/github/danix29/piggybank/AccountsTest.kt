@@ -4,13 +4,20 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Frequency
+import io.github.danix29.piggybank.core.Kind
 import io.github.danix29.piggybank.core.Source
+import io.github.danix29.piggybank.core.Statement
+import io.github.danix29.piggybank.core.StatementRow
 import io.github.danix29.piggybank.data.AccountEntity
 import io.github.danix29.piggybank.data.Ledger
+import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.data.PiggyDatabase
 import io.github.danix29.piggybank.data.RecurringEntity
 import io.github.danix29.piggybank.data.currentBalances
+import io.github.danix29.piggybank.sync.Change
+import io.github.danix29.piggybank.sync.sendPending
 import io.github.danix29.piggybank.ui.Bank
+import io.github.danix29.piggybank.ui.UiState
 import io.github.danix29.piggybank.ui.accountNameError
 import io.github.danix29.piggybank.ui.bankOf
 import io.github.danix29.piggybank.ui.canRemove
@@ -27,6 +34,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.LocalDate
 import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
@@ -93,6 +101,27 @@ class AccountsTest {
         assertNull(accountNameError("Viajes", null, accounts))
         assertNull("its own name", accountNameError("ahorro", "a", accounts))
         listOf("", "   ", "AHORRO ", "x".repeat(41)).forEach { assertNotNull(it, accountNameError(it, null, accounts)) }
+    }
+
+    @Test fun `a hidden account still owns its name`() {
+        val state = UiState(accounts = listOf(AccountEntity("revolut", "Revolut"), AccountEntity("b100", "B100")), listening = setOf(Source.B100))
+        assertEquals(listOf("b100"), state.shownAccounts.map { it.id })
+        assertNotNull("the workbook could not tell them apart", accountNameError("revolut", null, state.accounts))
+        assertEquals("Revolut", state.accountLabel("revolut"))
+    }
+
+    @Test fun `renaming sends again what came from statements but not what came from the PC`() = runBlocking {
+        ledger.importStatement("santander", Statement(listOf(StatementRow(LocalDate.of(2026, 12, 1), "TIENDA", Kind.CARD, -100)), consistent = true), updateBalance = false)
+        ledger.addManual(-250, "Compra", Category.OTHER, "santander", 2_000)
+        dao.addMovement(MovementEntity(uid = "xls-0001", amountMinor = -5, concept = "Vieja", kind = Kind.CARD, at = 1, accountId = "santander", category = Category.OTHER, imported = true))
+        sendPending(db, ZoneId.of("Europe/Madrid")) { }
+        ledger.editAccount("santander", "Santander", null)
+        assertFalse("same name, nothing to send", dao.hasOutbox())
+        ledger.editAccount("santander", "Santander nómina", null)
+        val sent = mutableListOf<Change>()
+        sendPending(db, ZoneId.of("Europe/Madrid")) { sent += it }
+        assertEquals(setOf(-100L, -250L), sent.map { it.amountMinor }.toSet())
+        assertTrue(sent.all { it.account == "Santander nómina" && !it.deleted })
     }
 
     @Test fun `accounts of apps that are not used stay out of the way`() {
