@@ -9,12 +9,17 @@ import io.github.danix29.piggybank.data.AdvancedRuleEntity
 import io.github.danix29.piggybank.data.AssetEntity
 import io.github.danix29.piggybank.data.AssetRuleEntity
 import io.github.danix29.piggybank.data.CustomCategoryEntity
+import io.github.danix29.piggybank.data.DebtEntity
+import io.github.danix29.piggybank.data.GoalEntity
 import io.github.danix29.piggybank.data.MovementTagEntity
+import io.github.danix29.piggybank.data.OwedEntity
 import io.github.danix29.piggybank.data.PiggyDatabase
 import io.github.danix29.piggybank.data.ReadingTemplateEntity
 import io.github.danix29.piggybank.data.SettingEntity
 import io.github.danix29.piggybank.data.ShopNameEntity
 import io.github.danix29.piggybank.data.SplitEntity
+import io.github.danix29.piggybank.data.TripEntity
+import io.github.danix29.piggybank.data.WishEntity
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -49,6 +54,23 @@ class MigrationTest {
             db.version = version
             db.fill()
         }
+    }
+
+    @Test fun `version 4 keeps its movements and gains goals, debts, shared expenses and trips`() = runBlocking {
+        create("four.db", 4) {
+            execSQL("INSERT INTO movement (id, uid, amountMinor, currency, concept, kind, at, accountId, category, categoryByUser, fixed, needsCheck, imported, note, excluded, provisional) VALUES (1, 'u1', -2500, 'EUR', 'Cuota', 'OTHER', 1000, 'b100', 'OTHER', 0, 0, 0, 0, '', 0, 0)")
+        }
+        val db = PiggyDatabase.build(context, "four.db", 1, TimeUnit.MINUTES)
+        val dao = db.dao()
+        assertEquals(listOf(-2_500L, null), dao.movement(1)!!.let { listOf(it.amountMinor, it.debtId) })
+        val debt = dao.putDebt(DebtEntity(name = "Préstamo", startMinor = 100_000, installmentMinor = 10_000))
+        val goal = dao.putGoal(GoalEntity(name = "Viaje", targetMinor = 50_000))
+        dao.putWish(WishEntity(name = "Teclado", priceMinor = 9_000))
+        dao.putOwed(OwedEntity(who = "Marta", amountMinor = 2_000))
+        dao.putTrip(TripEntity(name = "Escapada", startDay = 1, endDay = 3))
+        assertEquals(listOf(1, 1, 1, 1, 1), listOf(dao.debts().size, dao.goals().size, dao.wishes().size, dao.owedList().size, dao.trips().size))
+        assertTrue(debt > 0 && goal > 0)
+        db.close()
     }
 
     @Test fun `version 3 keeps its recurring payments and accounts and gains the own categories`() = runBlocking {
