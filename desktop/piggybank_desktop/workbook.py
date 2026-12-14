@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -52,6 +53,17 @@ def back_up(path: Path, keep: int = KEEP) -> Path:
     return target
 
 
+def remove_leftovers(path: Path, hours: int = 24) -> None:
+    """Working copies of a run that Windows cut halfway. A recent one may belong to another run still going on."""
+    limit = time.time() - hours * 3600
+    for work in path.parent.glob(f".piggybank-*{path.suffix}"):
+        try:
+            if work.stat().st_mtime < limit:
+                work.unlink()
+        except OSError as error:
+            log.warning("No se ha podido borrar una copia de trabajo antigua: %s", type(error).__name__)
+
+
 def count_errors(book: Any) -> int:
     """Cells showing #REF!, #NAME? and the like."""
     total = 0
@@ -79,10 +91,12 @@ def shut_down(book: Any, excel: Any) -> None:
 @contextmanager
 def edit(path: Path) -> Iterator[Any]:
     """Opens a working copy. The original is replaced only if the block ends well and no new error shows up."""
+    remove_leftovers(path)
     ensure_closed(path)
     before = path.stat()
     work = path.with_name(f".piggybank-{os.getpid()}{path.suffix}")
-    shutil.copy2(path, work)
+    # Not copy2, which would keep the old date and make it look like a leftover.
+    shutil.copyfile(path, work)
     pythoncom.CoInitialize()
     excel = book = None
     try:
