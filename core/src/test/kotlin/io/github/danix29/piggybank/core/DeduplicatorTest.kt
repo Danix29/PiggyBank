@@ -127,4 +127,23 @@ class DeduplicatorTest {
         assertEquals(Repost.ASK, Deduplicator.repost(59_999))
         assertEquals(Repost.NEW, Deduplicator.repost(60_000))
     }
+
+    @Test fun `the same card allows a longer wait between wallet and bank`() {
+        fun parsed(source: Source, at: Long, last4: String?) =
+            Parsed(source, Money(-1_500), "CAFE SOL", Kind.CARD, at, source.accountId, last4)
+        val wallet = Entry(1, Money(-1_500), "CAFE SOL", Kind.CARD, 0, null, "4321", setOf(Source.GOOGLE_WALLET))
+        val twentyMinutes = 20 * 60_000L
+        assertEquals(Match.Merge(1), Deduplicator.match(parsed(Source.B100, twentyMinutes, "4321"), listOf(wallet)))
+        assertEquals("another card is another purchase", Match.New, Deduplicator.match(parsed(Source.B100, twentyMinutes, "9999"), listOf(wallet)))
+        assertEquals(Match.Review(1, Reason.LATE), Deduplicator.match(parsed(Source.B100, twentyMinutes, null), listOf(wallet)))
+    }
+
+    @Test fun `two legs of a move between accounts of the same bank are linked`() {
+        fun leg(minor: Long, concept: String, at: Long) = Parsed(Source.B100, Money(minor), concept, Kind.TRANSFER, at, "b100")
+        val out = Entry(1, Money(-5_000), "Traspaso a Save", Kind.TRANSFER, 0, "b100", null, setOf(Source.B100))
+        assertEquals(Match.Transfer(1), Deduplicator.match(leg(5_000, "Traspaso recibido", 2 * 60_000), listOf(out)))
+        assertEquals("too late", Match.New, Deduplicator.match(leg(5_000, "Traspaso recibido", 20 * 60_000), listOf(out)))
+        val plain = out.copy(concept = "Pago a Pepe")
+        assertEquals("no words about moving money", Match.New, Deduplicator.match(leg(5_000, "Ingreso de Ana", 60_000), listOf(plain)))
+    }
 }
