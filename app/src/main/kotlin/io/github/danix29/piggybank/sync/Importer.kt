@@ -1,18 +1,27 @@
 package io.github.danix29.piggybank.sync
 
 import androidx.room.withTransaction
+import io.github.danix29.piggybank.core.AssetName
+import io.github.danix29.piggybank.core.AssetRule
+import io.github.danix29.piggybank.core.AssetType
 import io.github.danix29.piggybank.core.Categorizer
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Frequency
 import io.github.danix29.piggybank.core.Kind
+import io.github.danix29.piggybank.core.isIsin
 import io.github.danix29.piggybank.core.isSameShop
+import io.github.danix29.piggybank.core.matchAsset
+import io.github.danix29.piggybank.core.merchantKey
 import io.github.danix29.piggybank.core.ruleKey
 import io.github.danix29.piggybank.data.AccountEntity
+import io.github.danix29.piggybank.data.AssetDraft
+import io.github.danix29.piggybank.data.AssetRuleEntity
 import io.github.danix29.piggybank.data.Ledger
 import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.data.PiggyDatabase
 import io.github.danix29.piggybank.data.RecurringEntity
 import io.github.danix29.piggybank.data.RuleEntity
+import io.github.danix29.piggybank.invest.QuoteParser
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -46,6 +55,35 @@ data class ImportedRecurring(
     val nextDue: String,
 )
 
+/** Null figures are unknown, and the app works them out from the contributions. */
+@Serializable
+data class ImportedAsset(
+    val name: String,
+    val type: AssetType,
+    val accountId: String? = null,
+    val isin: String? = null,
+    val symbol: String? = null,
+    val units: Double? = null,
+    val unitsExact: Boolean = false,
+    val investedMinor: Long? = null,
+    val manualValueMinor: Long? = null,
+    /** Names the contributions arrive with. */
+    val keywords: List<String> = emptyList(),
+    /** Account the contributions are paid from, when it is not [accountId]. */
+    val paidFrom: String? = null,
+    /** The balance of [accountId] was this investment, so it stops counting on its own. */
+    val replacesBalance: Boolean = false,
+) {
+    internal fun isValid(): Boolean = name.isNotBlank() && name.length <= MAX_NAME && (isin == null || isIsin(isin)) &&
+        (symbol == null || QuoteParser.isSymbol(symbol) || (symbol.startsWith("FT:") && isIsin(symbol.removePrefix("FT:")))) &&
+        (units == null || (units.isFinite() && units >= 0)) && (investedMinor ?: 0) >= 0 && (manualValueMinor ?: 0) >= 0 &&
+        keywords.all { merchantKey(it).isNotEmpty() }
+
+    private companion object {
+        const val MAX_NAME = 80
+    }
+}
+
 @Serializable
 data class BridgeAddress(val url: String, val secret: String)
 
@@ -56,6 +94,7 @@ data class ImportFile(
     val movements: List<ImportedMovement> = emptyList(),
     val recurring: List<ImportedRecurring> = emptyList(),
     val accounts: List<ImportedAccount> = emptyList(),
+    val assets: List<ImportedAsset> = emptyList(),
     val bridge: BridgeAddress? = null,
     /** The PC has reviewed the categories: they replace the ones of movements already imported. */
     val replaceCategories: Boolean = false,
@@ -76,7 +115,8 @@ data class ImportFile(
                 require(file.version == 1)
                 file.movements.forEach { require(uidPattern.matches(it.uid)); LocalDate.parse(it.date); require(it.category == null || categoryOf(it.category) != null) }
                 file.recurring.forEach { LocalDate.parse(it.nextDue); requireNotNull(categoryOf(it.category)); require(it.amountMinor > 0) }
-                require(file.movements.isNotEmpty() || file.recurring.isNotEmpty() || file.accounts.isNotEmpty() || file.bridge != null)
+                require(file.assets.all { it.isValid() })
+                require(file.movements.isNotEmpty() || file.recurring.isNotEmpty() || file.accounts.isNotEmpty() || file.assets.isNotEmpty() || file.bridge != null)
                 require(file.bridge == null || (isBridgeUrl(file.bridge.url) && file.bridge.secret.isNotBlank()))
             }
         }.getOrNull()
@@ -84,6 +124,9 @@ data class ImportFile(
 }
 
 private fun categoryOf(label: String) = Category.entries.find { it.label == label }
+
+/** Stands for the asset that is being created while looking for its contributions. */
+private const val NEW = -1L
 
 private class Captured(val movement: MovementEntity, val day: LocalDate) {
     fun daysTo(other: LocalDate) = abs(ChronoUnit.DAYS.between(day, other))
@@ -101,7 +144,7 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
             learn(file.movements, file.replaceCategories)
             if (file.replaceCategories) replaceCategories(file.movements)
             addRecurring(file.recurring)
-            addMovements(file.movements)
+            addMovements(file.movements).also { addAssets(file.assets) }
         }
         ledger.changed()
         return added
@@ -127,6 +170,27 @@ class Importer(private val db: PiggyDatabase, private val ledger: Ledger, privat
         }
         dao.addMovements(new)
         return new.size
+    }
+
+    /** The ones the user already has stay as they are: their figures may have changed on the phone since then. */
+    private suspend fun addAssets(incoming: List<ImportedAsset>) {
+        incoming.forEach { item ->
+            val known = dao.assets().any { it.accountId == item.accountId && ((item.isin != null && it.isin == item.isin) || it.name == item.name.trim()) }
+            if (known) return@forEach
+            val payer = item.paidFrom ?: item.accountId
+            val rules = item.keywords.map { AssetRule(payer.orEmpty(), merchantKey(it), NEW) }
+            val names = listOf(AssetName(NEW, item.name, item.isin, payer))
+            val contributions = dao.movements().filter {
+                it.category == Category.INVESTMENT && it.assetId == null && it.transferId == null && matchAsset(it.concept, it.accountId, names, rules) == NEW
+            }
+            val draft = AssetDraft(
+                name = item.name, type = item.type, accountId = item.accountId, isin = item.isin, symbol = item.symbol, investedMinor = item.investedMinor,
+                units = item.units, unitsExact = item.unitsExact && item.units != null, manualValueMinor = item.manualValueMinor,
+            )
+            val id = ledger.saveAsset(null, draft, contributions.map { it.id })
+            rules.forEach { dao.putAssetRule(AssetRuleEntity(it.accountId, it.merchantKey, id)) }
+            if (item.replacesBalance) dao.accounts().find { it.id == item.accountId }?.let { dao.putAccount(it.copy(openingMinor = null)) }
+        }
     }
 
     /** Payments the user already has stay as they are. */

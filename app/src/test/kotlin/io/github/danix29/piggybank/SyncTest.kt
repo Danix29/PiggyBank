@@ -210,4 +210,52 @@ class SyncTest {
         assertEquals(null, ImportFile.parse("""{"version":1,"movements":[${item("a", category = "Nueva")}]}"""))
         assertEquals(null, ImportFile.parse("""{"version":1,"movements":[${item("a", date = "13/12/2026")}]}"""))
     }
+
+    private fun assets(vararg items: String) = ImportFile.parse("""{"version":1,"assets":[${items.joinToString()}]}""")
+
+    private val plan = """{"name":"Plan Ejemplo","type":"PENSION","accountId":"axa","manualValueMinor":12000,"keywords":["Seguros Ejemplo"],"paidFrom":"b100"}"""
+
+    private suspend fun contribute(minor: Long, concept: String, account: String = "b100", category: Category = Category.INVESTMENT) =
+        ledger.addManual(minor, concept, category, account, noon - 86_400_000)
+
+    @Test fun `investments link the contributions that were already there, only once`() = runBlocking {
+        contribute(-5_000, "SEGUROS EJEMPLO VIDA S.A. CIF A-12345678")
+        contribute(-5_000, "Seguros Ejemplo")
+        contribute(-900, "Seguros Ejemplo", category = Category.OTHER)
+        contribute(-700, "Seguros Ejemplo", account = "santander")
+        repeat(2) { importer.run(assets(plan)!!) }
+        val asset = dao.assets().single()
+        assertEquals("worked out from its two contributions", 10_000L, asset.investedMinor)
+        assertEquals(12_000L, asset.holding.currentValueMinor)
+        assertEquals(setOf(-5_000L), dao.movementsOfAsset(asset.id).map { it.amountMinor }.toSet())
+        ledger.addManual(-5_000, "SEGUROS EJEMPLO", Category.INVESTMENT, "b100", noon + 1)
+        assertEquals(15_000L to 17_000L, dao.assets().single().let { it.investedMinor to it.holding.currentValueMinor })
+    }
+
+    @Test fun `typed figures of an investment win and its old balance stops counting`() = runBlocking {
+        ledger.setBalance("myinvestor", 110_000)
+        contribute(-5_000, "Compra IE00B03HD191", account = "myinvestor")
+        val fund = """{"name":"Fondo","type":"FUND","accountId":"myinvestor","isin":"IE00B03HD191","symbol":"FT:IE00B03HD191","units":12.5,"unitsExact":true,"investedMinor":100000,"replacesBalance":true}"""
+        val copy = fund.replace("myinvestor", "revolut").replace("\"Fondo\"", "\"Otra cartera\"")
+        importer.run(assets(fund, copy)!!)
+        importer.run(assets(fund.replace("\"Fondo\"", "\"Otro nombre\""))!!)
+        assertEquals("the same fund in two portfolios is two investments", setOf("myinvestor", "revolut"), dao.assets().map { it.accountId }.toSet())
+        assertEquals(2, dao.assets().size)
+        val asset = dao.assets().single { it.accountId == "myinvestor" }
+        assertEquals(listOf(100_000L, 12.5, false), listOf(asset.investedMinor, asset.units, asset.unitsEstimated))
+        assertEquals(asset.id, dao.movements().single().assetId)
+        assertEquals("not twice in the net worth", null, balances(dao.accounts(), dao.movements())["myinvestor"])
+    }
+
+    @Test fun `investments that cannot be used refuse the whole file`() {
+        fun one(fields: String) = assets("""{"name":"Fondo","type":"FUND"$fields}""")
+        assertEquals(1, one("")!!.assets.size)
+        listOf(
+            ""","isin":"IE00B03HD192"""", ""","symbol":"../x"""", ""","symbol":"FT:nope"""", ""","units":-1""", ""","units":1e999""",
+            ""","investedMinor":-1""", ""","manualValueMinor":-5""", ""","keywords":["123"]""",
+        ).forEach { assertEquals(it, null, one(it)) }
+        assertEquals(null, assets("""{"name":" ","type":"FUND"}"""))
+        assertEquals(null, assets("""{"name":"Fondo","type":"HOUSE"}"""))
+        assertTrue("older files have none", file(item("a")).assets.isEmpty())
+    }
 }
