@@ -18,12 +18,15 @@ class DailyCheckWorker(context: Context, params: WorkerParameters) : CoroutineWo
     override suspend fun doWork(): Result {
         val app = applicationContext.piggy
         try {
-            app.ledger.processPending()
-            app.ledger.purge()
-            app.alerts.check()
+            val work = app.hints.dailyWork(System.currentTimeMillis())
+            if (work.notices) app.ledger.processPending()
+            if (work.purge) { app.ledger.purge(); app.hints.markPurged(System.currentTimeMillis()) }
+            if (work.alerts) app.alerts.check()
             app.alerts.warnIfNotListening()
-            app.resumeSync()
-            app.alerts.warnIfNotSynced(app.bridge)
+            if (work.sync) {
+                app.resumeSync()
+                app.alerts.warnIfNotSynced(app.bridge)
+            }
         } catch (e: CancellationException) {
             // Whoever cancelled decides what comes next; scheduling here would leave two chains running.
             throw e

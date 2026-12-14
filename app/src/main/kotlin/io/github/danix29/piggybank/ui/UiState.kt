@@ -3,6 +3,7 @@ package io.github.danix29.piggybank.ui
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.HistoryCharge
 import io.github.danix29.piggybank.core.Kind
+import io.github.danix29.piggybank.core.LedgerLine
 import io.github.danix29.piggybank.core.MonthSummary
 import io.github.danix29.piggybank.core.Portfolio
 import io.github.danix29.piggybank.core.Shortfall
@@ -57,7 +58,9 @@ data class UiState(
     fun movement(id: Long?): MovementEntity? = byId[id]
     private val accountLabels = accounts.associate { it.id to it.label }
     fun accountLabel(id: String?): String? = accountLabels[id]
-    fun summary(month: YearMonth): MonthSummary = summarize(movements.map { it.line(zone) }, month)
+    /** Worked out once per change of the data, not once per screen and per month. */
+    val lines: List<LedgerLine> by lazy(LazyThreadSafetyMode.NONE) { movements.map { it.line(zone) } }
+    fun summary(month: YearMonth): MonthSummary = summarize(lines, month)
 
     val portfolio: Portfolio = portfolioOf(assets.map { it.holding })
     val netWorth: Long = netWorth(balances, portfolio)

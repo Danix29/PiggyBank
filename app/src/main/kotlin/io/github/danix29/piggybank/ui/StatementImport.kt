@@ -67,11 +67,15 @@ class StatementImport(private val app: PiggyApp, private val scope: CoroutineSco
         }
     }
 
-    fun discard() { statement = null }
+    fun discard() {
+        statement = null
+        StatementReader.release(app)
+    }
 
     fun save(accountId: String, updateBalance: Boolean) {
         val read = statement ?: return
         statement = null
+        StatementReader.release(app)
         // Not tied to the screen: leaving it halfway must not cancel the import.
         app.scope.launch {
             val result = runCatching { app.ledger.importStatement(accountId, read, updateBalance) }.getOrNull()

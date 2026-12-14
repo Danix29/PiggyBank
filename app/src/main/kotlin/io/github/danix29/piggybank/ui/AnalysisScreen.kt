@@ -73,7 +73,7 @@ fun MonthHeader(back: Int, onChange: (Int) -> Unit) {
 fun AnalysisScreen(state: UiState, onOpen: (Long) -> Unit) {
     var back by rememberSaveable { mutableIntStateOf(0) }
     val month = YearMonth.now().minusMonths(back.toLong())
-    val lines = remember(state) { state.movements.map { it.line(state.zone) } }
+    val lines = state.lines
 
     var detail by remember { mutableStateOf<Detail?>(null) }
 

@@ -1,0 +1,3 @@
+# What runs when the app opens, compiled ahead of time. The libraries bring their own rules.
+HSPLio/github/danix29/piggybank/**;->**(**)**
+Lio/github/danix29/piggybank/**;
