@@ -92,4 +92,55 @@ class NoticeParserTest {
 
     @Test fun `text without amount is unrecognized`() =
         assertEquals(ParseResult.Unrecognized, parse(Source.B100, "Tienes un aviso nuevo"))
+
+    @Test fun `more ways of saying the payment did not happen`() {
+        listOf(
+            "Pago no autorizado de 20,00 € en TIENDA", "Compra fallida de 20,00 € en TIENDA", "Saldo insuficiente para el pago de 20,00 €",
+            "Tarjeta bloqueada: compra de 20,00 € en TIENDA", "Payment of 20,00 € declined", "Operación no realizada por 20,00 €",
+        ).forEach { assertTrue(it, parse(Source.SANTANDER, it) is ParseResult.Ignored) }
+    }
+
+    @Test fun `a hold is recorded but marked`() {
+        assertTrue(movement(Source.SANTANDER, "Retención de 100,00 € en GASOLINERA EJEMPLO con tu tarjeta *1234").provisional)
+        assertTrue(movement(Source.REVOLUT, "Preautorización de 150,00 € en HOTEL EJEMPLO").provisional)
+        assertFalse(movement(Source.SANTANDER, "Compra de 45,00 € en GASOLINERA EJEMPLO con tu tarjeta *1234").provisional)
+    }
+
+    @Test fun `a payment in dollars uses the euros the notice gives`() {
+        val m = movement(Source.REVOLUT, "Compra de 20,00 USD en TIENDA NY (equivale a 18,52 €)")
+        assertEquals(Money(-1852), m.amount)
+        assertEquals("TIENDA NY", m.concept)
+        assertEquals(Money(-2000, "USD"), movement(Source.REVOLUT, "Compra de 20,00 USD en TIENDA NY").amount)
+        assertEquals("a balance in euros is not a conversion", Money(-2000, "USD"), movement(Source.REVOLUT, "Compra de 20,00 USD en TIENDA NY. Saldo 90,00 €").amount)
+    }
+
+    @Test fun `fees and interest have their own direction and name`() {
+        movement(Source.SANTANDER, "Comisión de mantenimiento de 3,00 € cargada en tu cuenta").let {
+            assertEquals(Money(-300), it.amount)
+            assertEquals("Comisión bancaria", it.concept)
+        }
+        movement(Source.B100, "Abono de intereses por 0,42 € a tu favor").let {
+            assertEquals(Money(42), it.amount)
+            assertEquals("Intereses", it.concept)
+        }
+        assertEquals(Money(-150), movement(Source.SANTANDER, "Intereses de demora: 1,50 € cargados").amount)
+    }
+
+    @Test fun `bizum written the long way`() {
+        movement(Source.SANTANDER, "Has recibido un Bizum de ANA RUIZ de 10,00 € Concepto: cena").let {
+            assertEquals(Money(1000), it.amount)
+            assertEquals("Bizum de ANA RUIZ - cena", it.concept)
+        }
+        movement(Source.SANTANDER, "Has enviado un Bizum de 5,00 € a LUIS PEREZ. Concepto: pizza").let {
+            assertEquals(Money(-500), it.amount)
+            assertEquals("Bizum a LUIS PEREZ - pizza", it.concept)
+        }
+    }
+
+    @Test fun `new banks are read like the others`() {
+        assertEquals(Source.BBVA, Source.fromPackage("com.bbva.bbvacontigo"))
+        assertEquals("bbva", movement(Source.BBVA, "Compra de 12,00 € en TIENDA con tu tarjeta *4321").accountId)
+        assertEquals(Money(-1200), movement(Source.ING, "Pago de 12,00 € en TIENDA").amount)
+        assertEquals(Source.entries.size, Source.entries.map { it.packageName }.toSet().size)
+    }
 }
