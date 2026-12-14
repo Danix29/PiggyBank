@@ -35,6 +35,24 @@ fun cumulativeSpending(lines: List<LedgerLine>, month: YearMonth, untilDay: Int)
     }.drop(1)
 }
 
+/**
+ * Spending expected by the end of the month: the same pace until then, plus the payments already known to come.
+ * [spentSoFar] should leave out the recurring payments, or a rent paid on the first day would be repeated every day.
+ */
+fun projectMonthExpense(spentSoFar: Long, dayOfMonth: Int, daysInMonth: Int, upcomingRecurringMinor: Long): Long {
+    val spent = spentSoFar.coerceAtLeast(0)
+    val day = dayOfMonth.coerceIn(1, daysInMonth)
+    return spent + spent * (daysInMonth - day) / day + upcomingRecurringMinor.coerceAtLeast(0)
+}
+
+/** What the [payments] will charge from [from] to the end of its month, each one as many times as it falls. */
+fun upcomingInMonth(payments: List<Recurring>, from: LocalDate): Long {
+    val end = YearMonth.from(from).atEndOfMonth()
+    return payments.sumOf { p ->
+        p.amountMinor * generateSequence(p.nextDue) { nextDate(it, p.frequency, p.anchorDay) }.takeWhile { it <= end }.count { it >= from }
+    }
+}
+
 /** Top of an axis: 1, 2 or 5 times a power of ten, never below the data. */
 fun niceCeiling(maxMinor: Long): Long {
     var step = 10_00L

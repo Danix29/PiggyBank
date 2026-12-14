@@ -139,4 +139,11 @@ class CategoriesTest {
 
     @Test fun `labels are unique because they identify the category outside the app`() =
         assertEquals(Category.entries.size, Category.entries.map { it.label }.toSet().size)
+
+    @Test fun `the most precise rule is in charge`() {
+        val rules = listOf("tienda sol", "tienda sol premium")
+        assertEquals("tienda sol premium", ruleInCharge(rules, "tienda sol premium madrid"))
+        assertEquals("tienda sol", ruleInCharge(rules, "tienda sol"))
+        assertEquals(null, ruleInCharge(rules, "tienda solar"))
+    }
 }

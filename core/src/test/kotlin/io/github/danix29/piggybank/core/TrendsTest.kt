@@ -58,4 +58,31 @@ class TrendsTest {
             assertTrue("$it", niceCeiling(it) >= it)
         }
     }
+
+    @Test fun `month projection keeps the pace and adds what is known to come`() {
+        assertEquals(30_000L, projectMonthExpense(10_000, 10, 30, 0))
+        assertEquals(34_000L, projectMonthExpense(10_000, 10, 30, 4_000))
+        assertEquals("nothing left to project", 10_000L, projectMonthExpense(10_000, 31, 31, 0))
+        assertEquals("only refunds so far", 500L, projectMonthExpense(-2_000, 5, 30, 500))
+        assertEquals(0L, projectMonthExpense(0, 3, 28, 0))
+        assertEquals("a wrong day does not break it", 31_000L, projectMonthExpense(1_000, 0, 31, 0))
+        assertEquals(9_000_000_000_000L * 30, projectMonthExpense(9_000_000_000_000L, 1, 30, 0))
+    }
+
+    @Test fun `upcoming payments count as many times as they fall in the month`() {
+        val today = LocalDate.of(2026, 12, 10)
+        fun payment(frequency: Frequency, due: LocalDate) = Recurring(1, "x", 1_000, "b100", frequency, due.dayOfMonth, due)
+        assertEquals(3_000L, upcomingInMonth(listOf(payment(Frequency.WEEKLY, today.plusDays(2))), today))
+        assertEquals(1_000L, upcomingInMonth(listOf(payment(Frequency.MONTHLY, LocalDate.of(2026, 12, 31))), today))
+        assertEquals(0L, upcomingInMonth(listOf(payment(Frequency.MONTHLY, LocalDate.of(2027, 1, 1)), payment(Frequency.YEARLY, today.minusDays(20))), today))
+    }
+
+    @Test fun `the year adds up to its months`() {
+        val lines = (1..12).map { LedgerLine(-100L * it, Category.FOOD, "a", LocalDate.of(2026, it, 3)) } +
+            LedgerLine(50_000, Category.SALARY, "a", LocalDate.of(2026, 5, 1)) + LedgerLine(-999, Category.FOOD, "a", LocalDate.of(2025, 12, 31)) +
+            LedgerLine(-700, Category.SAVINGS, "a", LocalDate.of(2026, 6, 1), internal = true)
+        val year = summarizeYear(lines, 2026)
+        assertEquals(listOf(50_000L, 7_800L, 42_200L), listOf(year.income, year.expense, year.net))
+        assertEquals((1..12).sumOf { summarize(lines, java.time.YearMonth.of(2026, it)).expense }, year.expense)
+    }
 }

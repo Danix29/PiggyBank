@@ -38,9 +38,11 @@ import androidx.compose.ui.unit.dp
 import io.github.danix29.piggybank.R
 import io.github.danix29.piggybank.SPANISH
 import io.github.danix29.piggybank.core.DayTotal
+import io.github.danix29.piggybank.core.LedgerLine
 import io.github.danix29.piggybank.core.cumulativeSpending
 import io.github.danix29.piggybank.core.dailyTotals
 import io.github.danix29.piggybank.core.monthlySeries
+import io.github.danix29.piggybank.core.summarizeYear
 import io.github.danix29.piggybank.formatMoney
 import io.github.danix29.piggybank.formatSigned
 import java.time.LocalDate
@@ -48,6 +50,9 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 
+/** With fewer days a single purchase would decide the whole month. */
+private const val PROJECT_FROM = 3
+private const val TOP_CATEGORIES = 5
 private val monthName = DateTimeFormatter.ofPattern("MMMM yyyy", SPANISH)
 private val dayTitle = DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", SPANISH)
 
@@ -107,6 +112,13 @@ fun AnalysisScreen(state: UiState, onOpen: (Long) -> Unit) {
                 LegendKey("${month.minusMonths(1).title()}: ${formatMoney(before)}", MaterialTheme.colorScheme.onSurfaceVariant)
             }
             SpendingPaceChart(current, previous, length, day) { day = it }
+            if (month == YearMonth.from(today) && today.dayOfMonth >= PROJECT_FROM) {
+                val forecast = remember(state, today) { state.forecast(today) }
+                Line(
+                    "Previsión a fin de mes", if (forecast.upcoming > 0) "Incluye ${formatMoney(forecast.upcoming)} de recibos por llegar" else "Si sigues al mismo ritmo",
+                    formatMoney(forecast.total),
+                )
+            }
         }
 
         var income by rememberSaveable { mutableStateOf(false) }
@@ -123,8 +135,23 @@ fun AnalysisScreen(state: UiState, onOpen: (Long) -> Unit) {
                 Bar(origin.total.toFloat() / origins.first().total, if (income) LocalMoneyColors.current.income else LocalMoneyColors.current.expense)
             }
         }
+        YearSection(month.year, lines)
     }
     detail?.let { DetailSheet(it, state, onOpen) { detail = null } }
+}
+
+@Composable
+private fun YearSection(year: Int, lines: List<LedgerLine>) = Section("Resumen del año $year") {
+    val summary = remember(lines, year) { summarizeYear(lines, year) }
+    if (summary.income == 0L && summary.expense == 0L) return@Section Muted("Sin movimientos este año.")
+    Line("Ingresos", value = formatMoney(summary.income), valueColor = LocalMoneyColors.current.income)
+    Line("Gastos", value = formatMoney(summary.expense), valueColor = LocalMoneyColors.current.expense)
+    Line("Ahorro neto", if (summary.income > 0 && summary.net > 0) "${summary.net * 100 / summary.income} % de lo que ingresas" else null, formatSigned(summary.net))
+    val top = summary.byCategory.entries.filter { it.value > 0 }.sortedByDescending { it.value }.take(TOP_CATEGORIES)
+    top.forEach { (category, total) ->
+        Line("${category.icon}  ${category.label}", value = formatMoney(total))
+        Bar(total.toFloat() / top.first().value, LocalMoneyColors.current.expense)
+    }
 }
 
 /** Each day shows its net. The sign tells income from expense, so color is never the only clue. */
