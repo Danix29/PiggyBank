@@ -97,6 +97,41 @@ class Phase6StatementTest {
         assertEquals("Tienda & Co", s.rows.single().concept)
     }
 
+    private fun zip(vararg entries: Pair<String, String>): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { z -> entries.forEach { (name, body) -> z.putNextEntry(ZipEntry(name)); z.write(body.toByteArray()); z.closeEntry() } }
+        return out.toByteArray()
+    }
+
+    private val tiny = """<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Fecha</t></is></c><c r="B1" t="inlineStr"><is><t>Importe</t></is></c><c r="C1" t="inlineStr"><is><t>Concepto</t></is></c></row></sheetData></worksheet>"""
+
+    @Test fun `cells in extreme columns are dropped and do not widen the rows`() {
+        for (reference in listOf("XFD1", "ZZZZ1", "ZZZZZZZZZZZZZZZZZZZZ1")) {
+            val sheet = """<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>uno</t></is></c><c r="$reference" t="inlineStr"><is><t>lejos</t></is></c></row></sheetData></worksheet>"""
+            val csv = Xlsx.toCsv(xlsx(sheet))!!
+            assertEquals("uno", csv)
+        }
+        val edge = """<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c><c r="BL1" t="inlineStr"><is><t>ultima</t></is></c><c r="BM1" t="inlineStr"><is><t>fuera</t></is></c></row></sheetData></worksheet>"""
+        val cells = Xlsx.toCsv(xlsx(edge))!!.split(';')
+        assertEquals(64, cells.size)
+        assertEquals("ultima", cells.last())
+    }
+
+    @Test fun `many big entries are not read, only the shared strings and one sheet`() {
+        val padding = " ".repeat(7 * 1024 * 1024)
+        val big = (2..6).map { "xl/worksheets/sheet$it.xml" to "<worksheet>$padding</worksheet>" } + ("xl/styles.xml" to padding)
+        val csv = Xlsx.toCsv(zip(*big.toTypedArray(), "xl/worksheets/sheet1.xml" to tiny, "xl/sharedStrings.xml" to "<sst></sst>"))!!
+        assertEquals("Fecha;Importe;Concepto", csv)
+        // Without sheet1 the first sheet met is used, and the rest are skipped.
+        assertEquals("Fecha;Importe;Concepto", Xlsx.toCsv(zip("xl/worksheets/sheet2.xml" to tiny, "xl/worksheets/sheet3.xml" to "<worksheet>$padding$padding</worksheet>"))!!)
+    }
+
+    @Test fun `shared strings and sheet together over the budget give null`() {
+        val nine = "<sst>" + " ".repeat(9 * 1024 * 1024) + "</sst>"
+        assertNull(Xlsx.toCsv(zip("xl/sharedStrings.xml" to nine, "xl/worksheets/sheet1.xml" to "<worksheet>" + " ".repeat(9 * 1024 * 1024) + "</worksheet>")))
+        assertNull(Xlsx.toCsv(zip("xl/worksheets/sheet1.xml" to "<worksheet>" + " ".repeat(13 * 1024 * 1024) + "</worksheet>")))
+    }
+
     @Test fun `not an xlsx gives null`() {
         assertNull(Xlsx.toCsv("PK nothing".toByteArray()))
         assertNotNull(Xlsx.toCsv(xlsx("<worksheet><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>x</t></is></c></row></sheetData></worksheet>")))

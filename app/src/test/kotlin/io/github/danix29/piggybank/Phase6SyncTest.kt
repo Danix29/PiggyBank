@@ -84,6 +84,13 @@ class Phase6SyncTest {
         for (bad in listOf("", "https://evil.com", code.replace("script.google.com", "evil.com"), code.replace(secret, "corta"), code.replace("piggybank://", "otra://"), code + "x".repeat(600))) assertNull(bad, PairingCode.parse(bad))
     }
 
+    @Test fun `a malformed qr gives null and never throws`() {
+        val secret = "a".repeat(64)
+        for (bad in listOf("piggybank://pair?u=%ZZ&k=$secret", "piggybank://pair?u=%&k=$secret", "piggybank://pair?u=https%3A%2F%2Fscript.google.com%2Fmacros%2Fs%2Fabc-1%2Fexec&k=%E0%A4%A", "piggybank://pair?")) {
+            assertNull(bad, PairingCode.parse(bad))
+        }
+    }
+
     @Test fun `permanent errors keep their cause and are explained`() {
         val e = assertThrows(PermanentBridgeException::class.java) { checkReply("""{"ok":false,"error":"denied"}""") }
         assertEquals("denied", e.message)

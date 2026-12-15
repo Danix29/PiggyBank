@@ -195,7 +195,24 @@ test('a compressed list is accepted and checked like a plain one', () => {
   assert.equal(call('pull', { since: 0 }).changes.length, 2);
 });
 
+test('an oversized compressed body is refused before unpacking', () => {
+  const { post, rows } = start();
+  assert.equal(post({ secret: SECRET, action: 'push', gz: 'A'.repeat(250_001) }).error, 'bad request');
+  assert.equal(rows().length, 0);
+});
+
 const edit = (uid, rest = {}) => ({ uid, editedAt: 10, ...rest });
+
+test('after an edit from the workbook a formula-like shop and the date stay text', () => {
+  const { call, rows, written } = start();
+  call('push', { changes: [change('a', { concept: '=SUM(1,1)', account: '+cuenta' })] });
+  const before = written.length;
+  assert.equal(call('edits', { edits: [edit('a', { category: '@Otra', note: '=1+1' })] }).applied, 1);
+  const rewritten = written.slice(before);
+  for (const value of ['2026-12-13', '=SUM(1,1)', '@Otra', '+cuenta', '=1+1']) assert.ok(rewritten.includes(`'${value}`), value);
+  assert.ok(!rewritten.some((value) => typeof value === 'string' && value.startsWith("''")), 'no doubled apostrophe');
+  assert.deepEqual([rows()[1][3], rows()[1][4], rows()[1][5], rows()[1][12]], ['2026-12-13', '=SUM(1,1)', '@Otra', '=1+1']);
+});
 
 test('an edit from the workbook changes the category and keeps its own note apart from the phone note', () => {
   const { call, rows } = start();

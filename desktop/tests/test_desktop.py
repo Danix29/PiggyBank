@@ -381,3 +381,33 @@ def test_state_survives_a_bad_file(tmp_path: Path) -> None:
     state = EditState({"a": ["x", "y", ""]}, "d")
     state.save(path)
     assert EditState.load(path).seen == {"a": ["x", "y", ""]}
+
+
+def test_toast_passes_title_and_text_only_through_the_environment(monkeypatch):
+    from piggybank_desktop import notify
+
+    seen = {}
+
+    def fake_run(args, **kwargs):
+        seen["script"] = args[-1]
+        seen["env"] = kwargs["env"]
+
+    monkeypatch.setattr(notify.subprocess, "run", fake_run)
+    nasty_title = "it's'); Remove-Item -Recurse C:\\x; ('"
+    nasty_text = "<b>&\"'`$(calc)</b> {0}"
+    notify.toast(nasty_title, nasty_text)
+    assert seen["env"]["PIGGY_TITLE"] == nasty_title and seen["env"]["PIGGY_TEXT"] == nasty_text
+    assert "Remove-Item" not in seen["script"] and "calc" not in seen["script"] and "it's" not in seen["script"]
+    assert "SecurityElement]::Escape($env:PIGGY_TITLE)" in seen["script"]
+    assert "SecurityElement]::Escape($env:PIGGY_TEXT)" in seen["script"]
+    assert seen["script"] == notify._SCRIPT
+
+
+def test_toast_survives_a_missing_powershell(monkeypatch):
+    from piggybank_desktop import notify
+
+    def broken(*_a, **_k):
+        raise OSError("no powershell")
+
+    monkeypatch.setattr(notify.subprocess, "run", broken)
+    notify.toast("a", "b")

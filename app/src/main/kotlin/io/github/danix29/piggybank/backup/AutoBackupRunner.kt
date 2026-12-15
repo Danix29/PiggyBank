@@ -4,6 +4,9 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import io.github.danix29.piggybank.data.Ledger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 const val BACKUP_LAST = "backup.last"
@@ -27,16 +30,19 @@ class AutoBackupRunner(private val context: Context, private val ledger: Ledger)
     fun disable() = box.clear()
 
     /** True when a copy was written. Any failure is silent: the next opening tries again. */
-    suspend fun runIfDue(now: Long = System.currentTimeMillis(), today: LocalDate = LocalDate.now(), last: Long): Boolean {
-        val folder = folder() ?: return false
-        val password = box.get("password")?.toCharArray() ?: return false
-        if (!AutoBackupPlan.due(now, last)) return false
-        return try {
+    suspend fun runIfDue(now: Long = System.currentTimeMillis(), today: LocalDate = LocalDate.now(), last: Long): Boolean = withContext(Dispatchers.IO) {
+        val folder = folder() ?: return@withContext false
+        val password = box.get("password")?.toCharArray() ?: return@withContext false
+        if (!AutoBackupPlan.due(now, last)) return@withContext false
+        try {
+            // The key derivation and the folder access are slow: never on the main thread.
             val bytes = Backup.seal(ledger.snapshot(), password)
             write(folder, AutoBackupPlan.nameFor(today), bytes)
             rotate(folder)
             ledger.setSetting(BACKUP_LAST, now.toString())
             true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             false
         } finally {
@@ -56,10 +62,19 @@ class AutoBackupRunner(private val context: Context, private val ledger: Ledger)
     }
 
     private fun write(tree: Uri, name: String, bytes: ByteArray) {
-        // A second copy on the same day replaces the first.
-        children(tree).filter { it.first == name }.forEach { runCatching { DocumentsContract.deleteDocument(context.contentResolver, it.second) } }
-        val file = DocumentsContract.createDocument(context.contentResolver, parent(tree), "application/octet-stream", name) ?: error("no file")
-        (context.contentResolver.openOutputStream(file, "wt") ?: error("no stream")).use { it.write(bytes) }
+        // A second copy on the same day replaces the first, but only once the new one is completely written.
+        val resolver = context.contentResolver
+        val previous = children(tree).filter { it.first == name }.map { it.second }
+        val file = DocumentsContract.createDocument(resolver, parent(tree), "application/octet-stream", name) ?: error("no file")
+        try {
+            (resolver.openOutputStream(file, "wt") ?: error("no stream")).use { it.write(bytes) }
+        } catch (error: Exception) {
+            runCatching { DocumentsContract.deleteDocument(resolver, file) }
+            throw error
+        }
+        previous.forEach { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
+        // With the old one in the way the provider may have called the new one "name (1)".
+        if (previous.isNotEmpty()) runCatching { DocumentsContract.renameDocument(resolver, file, name) }
     }
 
     private fun rotate(tree: Uri) {
