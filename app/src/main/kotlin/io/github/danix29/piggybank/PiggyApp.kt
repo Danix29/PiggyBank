@@ -7,6 +7,7 @@ import androidx.work.Configuration
 import androidx.work.ExistingWorkPolicy
 import io.github.danix29.piggybank.alerts.Alerts
 import io.github.danix29.piggybank.alerts.Debounce
+import io.github.danix29.piggybank.backup.AutoBackupRunner
 import io.github.danix29.piggybank.data.Ledger
 import io.github.danix29.piggybank.data.PiggyDatabase
 import io.github.danix29.piggybank.invest.PortfolioRefresher
@@ -85,6 +86,7 @@ open class PiggyApp : Application(), Configuration.Provider {
     suspend fun wipeAll() {
         ledger.wipe()
         bridge.clear()
+        AutoBackupRunner(this, ledger).disable()
         importFile.delete()
         Updater.deleteDownloads(this)
     }

@@ -9,8 +9,13 @@ import java.util.zip.ZipInputStream
  * Gives the table as CSV for [StatementParser.fromCsv]. Limits keep a hostile file from filling the memory.
  */
 object Xlsx {
-    private const val MAX_ENTRY = 8L * 1024 * 1024
+    private const val MAX_ENTRY = 12L * 1024 * 1024
+    private const val MAX_TOTAL = 16L * 1024 * 1024
     private const val MAX_CELLS = 200_000
+    /** A statement has a handful of columns. Anything past this is dropped, so a cell called XFD1 cannot widen every row. */
+    private const val MAX_COLUMNS = 64
+    private const val SHARED = "xl/sharedStrings.xml"
+    private const val FIRST_SHEET = "xl/worksheets/sheet1.xml"
     private val cell = Regex("""<c\b([^>]*?)(?:/>|>(.*?)</c>)""", RegexOption.DOT_MATCHES_ALL)
     private val row = Regex("""<row\b[^>]*>(.*?)</row>""", RegexOption.DOT_MATCHES_ALL)
     private val attr = Regex("""(\w+)="([^"]*)"""")
@@ -24,8 +29,8 @@ object Xlsx {
     /** Null when the file is not a readable workbook. */
     fun toCsv(bytes: ByteArray): String? {
         val entries = runCatching { unzip(bytes) }.getOrNull() ?: return null
-        val sheet = entries["xl/worksheets/sheet1.xml"] ?: entries.entries.firstOrNull { it.key.startsWith("xl/worksheets/sheet") }?.value ?: return null
-        val shared = entries["xl/sharedStrings.xml"]?.let { xml -> sharedItem.findAll(xml).map { item -> text.findAll(item.groupValues[1]).joinToString("") { unescape(it.groupValues[1]) } }.toList() }.orEmpty()
+        val sheet = entries.sheet ?: return null
+        val shared = entries.shared?.let { xml -> sharedItem.findAll(xml).map { item -> text.findAll(item.groupValues[1]).joinToString("") { unescape(it.groupValues[1]) } }.toList() }.orEmpty()
         var cells = 0
         val rows = mutableListOf<Map<Int, String>>()
         for (r in row.findAll(sheet)) {
@@ -34,6 +39,7 @@ object Xlsx {
                 if (++cells > MAX_CELLS) return null
                 val attrs = attr.findAll(c.groupValues[1]).associate { it.groupValues[1] to it.groupValues[2] }
                 val column = columnOf(attrs["r"] ?: continue)
+                if (column !in 0 until MAX_COLUMNS) continue
                 val body = c.groupValues[2]
                 line[column] = when (attrs["t"]) {
                     "s" -> value.find(body)?.groupValues?.get(1)?.toIntOrNull()?.let(shared::getOrNull).orEmpty()
@@ -63,16 +69,30 @@ object Xlsx {
 
     private fun quote(value: String) = if (value.any { it == ';' || it == '"' || it == '\n' }) "\"" + value.replace("\"", "\"\"") + "\"" else value
 
-    private fun columnOf(reference: String): Int = reference.takeWhile { it.isLetter() }.uppercase().fold(0) { n, c -> n * 26 + (c - 'A' + 1) } - 1
+    /** -1 when the reference is not a column Excel could have (at most three letters). */
+    private fun columnOf(reference: String): Int {
+        val letters = reference.takeWhile { it in 'A'..'Z' || it in 'a'..'z' }.uppercase()
+        if (letters.isEmpty() || letters.length > 3) return -1
+        return letters.fold(0) { n, c -> n * 26 + (c - 'A' + 1) } - 1
+    }
 
     private fun unescape(s: String) = s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 
-    private fun unzip(bytes: ByteArray): Map<String, String> {
-        val result = mutableMapOf<String, String>()
+    private class Parts(val sheet: String?, val shared: String?)
+
+    /** Reads only the shared strings and one sheet (sheet1, or else the first one met), within a total budget. */
+    private fun unzip(bytes: ByteArray): Parts {
+        var sheet: String? = null
+        var sheetName: String? = null
+        var shared: String? = null
+        var budget = MAX_TOTAL
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
-                if (!entry.name.startsWith("xl/") || !entry.name.endsWith(".xml")) continue
+                val name = entry.name
+                val isSheet = name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml")
+                val wanted = name == SHARED || name == FIRST_SHEET || (isSheet && sheetName != FIRST_SHEET && sheet == null)
+                if (!wanted) continue
                 val out = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
                 var total = 0L
@@ -80,12 +100,14 @@ object Xlsx {
                     val n = zip.read(buffer)
                     if (n < 0) break
                     total += n
-                    require(total <= MAX_ENTRY) { "too big" }
+                    budget -= n
+                    require(total <= MAX_ENTRY && budget >= 0) { "too big" }
                     out.write(buffer, 0, n)
                 }
-                result[entry.name] = out.toString(Charsets.UTF_8)
+                val body = out.toString(Charsets.UTF_8)
+                if (name == SHARED) shared = body else { sheet = body; sheetName = name }
             }
         }
-        return result
+        return Parts(sheet, shared)
     }
 }

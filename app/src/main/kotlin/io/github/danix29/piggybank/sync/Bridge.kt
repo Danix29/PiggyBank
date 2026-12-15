@@ -153,14 +153,15 @@ fun explainBridgeError(message: String?): String = when {
 object PairingCode {
     private val hex = Regex("[0-9a-f]{64}")
 
-    fun parse(text: String): BridgeAddress? {
-        if (!text.startsWith("piggybank://pair?") || text.length > 600) return null
+    /** Null for anything that is not a valid pairing code, a malformed escape (%ZZ) included. */
+    fun parse(text: String): BridgeAddress? = runCatching {
+        if (!text.startsWith("piggybank://pair?") || text.length > 600) return@runCatching null
         val params = text.substringAfter('?').split('&').mapNotNull { it.split('=', limit = 2).takeIf { p -> p.size == 2 } }
             .associate { (k, v) -> k to java.net.URLDecoder.decode(v, "UTF-8") }
-        val url = params["u"] ?: return null
-        val secret = params["k"] ?: return null
-        return if (isBridgeUrl(url) && hex.matches(secret)) BridgeAddress(url, secret) else null
-    }
+        val url = params["u"] ?: return@runCatching null
+        val secret = params["k"] ?: return@runCatching null
+        if (isBridgeUrl(url) && hex.matches(secret)) BridgeAddress(url, secret) else null
+    }.getOrNull()
 }
 
 @Serializable

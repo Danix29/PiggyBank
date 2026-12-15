@@ -14,6 +14,7 @@ const MAX_EDITS = 200;
 const MAX_CHANGES = 200;
 const PAGE = 500;
 const MAX_UNPACKED = 1000000;
+const MAX_GZ = 250000; // base64 characters accepted before unpacking
 const KNOWN_ERRORS = ['bad changes', 'bad change', 'bad edits', 'bad rows', 'bad date'];
 
 function doGet() {
@@ -29,6 +30,7 @@ function doPost(e) {
   }
   if (!request || !isSecret(request.secret)) return reply({ ok: false, error: 'denied' });
   if (typeof request.gz === 'string') {
+    if (request.gz.length > MAX_GZ) return reply({ ok: false, error: 'bad request' });
     // The list may come compressed and in base64. What it unpacks to is as limited as a plain one.
     try {
       const text = Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(request.gz), 'application/x-gzip')).getDataAsString();
@@ -140,11 +142,11 @@ function edits(list) {
     if (index === undefined) return;
     const row = known[index];
     if (row[2] === true || Number(row[10]) >= edit.editedAt || Number(row[13]) >= edit.editedAt) return;
-    if (edit.category !== undefined && edit.category !== '') row[5] = text(edit.category);
-    if (edit.note !== undefined) row[12] = edit.note ? text(edit.note) : '';
+    if (edit.category !== undefined && edit.category !== '') row[5] = edit.category;
+    if (edit.note !== undefined) row[12] = edit.note;
     row[13] = edit.editedAt;
     row[10] = Math.max(Number(row[10]), edit.editedAt);
-    sheet.getRange(index + 2, 1, 1, HEADER.length).setValues([row]);
+    sheet.getRange(index + 2, 1, 1, HEADER.length).setValues([asText(row)]);
     applied += 1;
   });
   SpreadsheetApp.flush();
