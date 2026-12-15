@@ -3,6 +3,14 @@ param([string]$Notes = 'Mejoras y correcciones.', [switch]$DryRun, [switch]$PreR
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
 function Assert-Ok([string]$What) { if ($LASTEXITCODE -ne 0) { throw "Fallo en: $What" } }
+# git and gh write progress to stderr even on success; Windows PowerShell 5.1 turns that into a
+# terminating error under 'Stop'. Run them with 'Continue' and judge only by the exit code.
+function Invoke-Native([string]$What, [scriptblock]$Command) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $Command 2>&1 | ForEach-Object { Write-Host "$_" } } finally { $ErrorActionPreference = $previous }
+    Assert-Ok $What
+}
 
 if (git status --porcelain) { throw 'Hay cambios sin guardar en git.' }
 $version = ConvertFrom-StringData (Get-Content version.properties -Raw)
@@ -28,13 +36,12 @@ $info = [ordered]@{ versionCode = [int]$version.code; versionName = $version.nam
 [IO.File]::WriteAllText("$out\piggybank.json", $info)
 if ($DryRun) { Write-Output "Preparada $tag sin publicar: $out"; exit 0 }
 
-git push origin main
-Assert-Ok 'git push'
+Invoke-Native 'git push' { git push origin main }
 # Draft first, so phones never see a release with a missing file.
-gh release create $tag "$out\piggybank.apk" "$out\piggybank.json" --draft --target main $(if ($PreRelease) { '--prerelease' }) --title "PiggyBank $($version.name)" --notes $Notes
-Assert-Ok 'crear versión'
+$extra = if ($PreRelease) { @('--prerelease') } else { @() }
+Invoke-Native 'crear versión' { gh release create $tag "$out\piggybank.apk" "$out\piggybank.json" --draft --target main @extra --title "PiggyBank $($version.name)" --notes $Notes }
 # A test version never becomes the latest one: only phones with the test channel on will see it.
-if ($PreRelease) { gh release edit $tag --draft=false --prerelease } else { gh release edit $tag --draft=false --latest }
-Assert-Ok 'publicar versión'
-git fetch --tags --quiet
+$flag = if ($PreRelease) { '--prerelease' } else { '--latest' }
+Invoke-Native 'publicar versión' { gh release edit $tag --draft=false $flag }
+Invoke-Native 'git fetch' { git fetch --tags --quiet }
 Write-Output ("Publicada $tag" + $(if ($PreRelease) { " como versión de prueba. Para pasarla a estable: gh release edit $tag --prerelease=false --latest" }))
