@@ -54,7 +54,7 @@ data class Filter(
  * nor an income, so the totals are the same as in the rest of the app.
  */
 fun UiState.filtered(filter: Filter, today: LocalDate): List<MovementEntity> {
-    val query = filter.query.trim()
+    val words = io.github.danix29.piggybank.core.searchWords(filter.query)
     val month = filter.period.back?.let { YearMonth.from(today).minusMonths(it) }
     val matching = movements.filter {
         val income = it.amountMinor > 0 && !it.refund
@@ -66,17 +66,18 @@ fun UiState.filtered(filter: Filter, today: LocalDate): List<MovementEntity> {
             Direction.REVIEW -> it.pending && !it.provisional
         } && (filter.tag == null || filter.tag in tags[it.id].orEmpty()) &&
             (filter.minMinor == null || abs(it.amountMinor) >= filter.minMinor) && (filter.maxMinor == null || abs(it.amountMinor) <= filter.maxMinor) &&
-            (filter.from == null || !it.date(zone).isBefore(filter.from)) && (filter.to == null || !it.date(zone).isAfter(filter.to)) && (filter.accountId == null || it.accountId == filter.accountId) && (filter.category == null || it.category == filter.category) &&
-            (month == null || YearMonth.from(it.date(zone)) == month) &&
-            (query.isEmpty() || io.github.danix29.piggybank.core.matchesSearch(
-                query, it.concept, displayName(it.concept), it.note, it.category.label, categoryName(it), accountLabel(it.accountId).orEmpty(),
-                tags[it.id].orEmpty().joinToString(" "), io.github.danix29.piggybank.core.amountSearchText(it.amountMinor),
-            ))
+            (filter.accountId == null || it.accountId == filter.accountId) && (filter.category == null || it.category == filter.category) &&
+            (filter.from == null || !dayOf(it).isBefore(filter.from)) && (filter.to == null || !dayOf(it).isAfter(filter.to)) &&
+            (month == null || dayOf(it).let { d -> d.year == month.year && d.monthValue == month.monthValue }) &&
+            (words.isEmpty() || io.github.danix29.piggybank.core.containsAllWords(searchText(it), words))
     }
     return when (filter.sort) {
         Sort.DATE -> matching
         Sort.AMOUNT -> matching.sortedWith(compareByDescending<MovementEntity> { abs(it.amountMinor) }.thenByDescending { it.at })
-        Sort.SHOP -> matching.sortedWith(compareBy<MovementEntity> { io.github.danix29.piggybank.core.searchKey(displayName(it.concept)) }.thenByDescending { it.at })
+        Sort.SHOP -> {
+            val keys = matching.associate { it.id to io.github.danix29.piggybank.core.searchKey(displayName(it.concept)) }
+            matching.sortedWith(compareBy<MovementEntity> { keys.getValue(it.id) }.thenByDescending { it.at })
+        }
     }
 }
 
