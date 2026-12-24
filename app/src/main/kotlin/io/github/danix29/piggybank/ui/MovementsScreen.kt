@@ -104,7 +104,7 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
                 }
             }
             if (filter.isActive && found.isNotEmpty()) {
-                val count = if (found.size == 1) "1 movimiento" else "${found.size} movimientos"
+                val count = io.github.danix29.piggybank.core.plural(found.size, "movimiento", "movimientos")
                 Text("$count · Total: ${formatSigned(totalOf(found, filter))}", Modifier.padding(top = 8.dp), fontWeight = FontWeight.Medium)
             }
         }

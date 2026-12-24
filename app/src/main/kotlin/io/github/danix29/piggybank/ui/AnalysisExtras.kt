@@ -80,6 +80,8 @@ fun AnalysisExtras(state: UiState, month: YearMonth, accounts: Set<String>, line
         }
     }
 
+    HabitsSection(state, month)
+
     Section("Gastos atípicos") {
         if (extraordinary.isEmpty()) Muted("Nada fuera de lo normal: hace falta historial en cada categoría para detectarlo.")
         else {
