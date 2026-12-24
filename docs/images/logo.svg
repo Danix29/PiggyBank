@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108" role="img" aria-label="PiggyBank logo">
+  <rect x="2" y="2" width="104" height="104" rx="26" fill="#000000" stroke="#242424" stroke-width="2" />
+  <path fill="#FF9EB0" d="M30,57 C30,45 41,37 55,37 C69,37 79,45 79,57 C79,64 75,69 70,72 L70,78 L62,78 L62,75 C58,76 51,76 47,75 L47,78 L39,78 L39,72 C33,69 30,64 30,57 Z" />
+  <path fill="#FF9EB0" d="M64,40 L75,33 L75,46 Z" />
+  <path fill="#FF9EB0" d="M76,51 L83,51 L83,62 L76,62 Z" />
+  <path fill="none" stroke="#FF9EB0" stroke-width="3" stroke-linecap="round" d="M31,54 C26,54 24,50 27,47" />
+  <path fill="none" stroke="#000000" stroke-width="3" stroke-linecap="round" d="M47,44 L59,44" />
+  <path fill="#000000" d="M70,50 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0" />
+</svg>
