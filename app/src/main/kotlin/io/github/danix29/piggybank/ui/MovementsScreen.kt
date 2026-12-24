@@ -93,6 +93,7 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
             ) else {
                 OutlinedTextField(
                     filter.query, { filter = filter.copy(query = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Buscar") },
+                    placeholder = { Text("café -leche >5 \"frase exacta\"") },
                     keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                     trailingIcon = { if (filter.query.isNotEmpty()) TextButton(onClick = { filter = filter.copy(query = "") }) { Text("Borrar") } },
                 )

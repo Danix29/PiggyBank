@@ -7,7 +7,8 @@ data class Money(val minor: Long, val currency: String = "EUR")
 
 object AmountParser {
     private const val CURRENCY = """€|EUR\b|euros?\b|US\$|\$|USD\b|£|GBP\b|¥|JPY\b|CHF\b|CAD\b|AUD\b|SEK\b|NOK\b|DKK\b|PLN\b|zł"""
-    private const val NUMBER = """\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?"""
+    /** Thousands apart by a dot, a comma, a space ("1 234,56 €") or an apostrophe, as the Swiss write them ("1'234.50 CHF"). */
+    private const val NUMBER = """\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d{1,3}(?:[ '’]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?"""
     private val amount = Regex(
         """(?<![\w.,])([-−+]?)\s?($CURRENCY)?\s?([-−]?)($NUMBER)(?!\d)\s?($CURRENCY)?""",
         RegexOption.IGNORE_CASE,

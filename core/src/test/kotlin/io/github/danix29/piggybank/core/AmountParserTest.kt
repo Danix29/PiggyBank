@@ -25,3 +25,24 @@ class AmountParserTest {
     @Test fun `absurdly long number does not crash`() =
         assertEquals(emptyList<Money>(), AmountParser.findAll("99999999999999999999999 €"))
 }
+
+class AmountGroupingTest {
+    private fun one(text: String) = AmountParser.findAll(text).single()
+
+    @Test fun `thousands apart by a space`() {
+        assertEquals(Money(1_234_56), one("Cargo de 1 234,56 € en tienda"))
+        assertEquals(Money(12_345_00), one("Total 12 345 €"))
+        assertEquals(Money(-1_000_00), one("-1 000,00 EUR"))
+    }
+
+    @Test fun `thousands apart by an apostrophe`() {
+        assertEquals(Money(1_234_50, "CHF"), one("CHF 1'234.50"))
+        assertEquals(Money(1_234_50, "CHF"), one("1’234.50 CHF"))
+    }
+
+    @Test fun `a number before the amount is not part of it`() {
+        assertEquals(listOf(Money(15_00)), AmountParser.findAll("2 pagos de 15 €"))
+        assertEquals(listOf(Money(15_00), Money(20_00)), AmountParser.findAll("15 € 20 €"))
+        assertEquals(Money(7_50), one("Mesa 12 7,50 €"))
+    }
+}

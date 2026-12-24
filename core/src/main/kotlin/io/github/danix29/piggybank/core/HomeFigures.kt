@@ -1,7 +1,5 @@
 package io.github.danix29.piggybank.core
 
-import kotlin.math.abs
-
 /** "Hoy", "Mañana", "En 3 días" or, for something overdue, "Hace 2 días". */
 fun dueLabel(daysUntil: Long): String = when {
     daysUntil == 0L -> "Hoy"
@@ -26,18 +24,6 @@ fun paceAgainst(budgetMinor: Long, projectedMinor: Long): Pace? = when {
     projectedMinor > budgetMinor -> Pace.OVER
     projectedMinor * 10 >= budgetMinor * 9 -> Pace.CLOSE
     else -> Pace.WITHIN
-}
-
-/** "1,2 k €" style: short amounts for the labels of a chart, where the full figure does not fit. */
-fun compactMoney(minor: Long): String {
-    val euros = abs(minor) / 100.0
-    val sign = if (minor < 0) "-" else ""
-    fun one(value: Double, unit: String) = sign + String.format(java.util.Locale.forLanguageTag("es-ES"), "%.1f", value).removeSuffix(",0") + unit + " €"
-    return when {
-        euros >= 1_000_000 -> one(euros / 1_000_000, " M")
-        euros >= 1_000 -> one(euros / 1_000, " k")
-        else -> sign + Math.round(euros) + " €"
-    }
 }
 
 /** "hace 5 min", "hace 2 h", "hace 3 días": how long ago something happened, from the two instants in milliseconds. */
