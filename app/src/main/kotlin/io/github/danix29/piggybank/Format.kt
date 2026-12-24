@@ -45,7 +45,7 @@ private val percent = ThreadLocal.withInitial {
 }
 
 /** "+1,25 %". The sign is always there, because color alone does not tell everybody a gain from a loss. */
-fun formatChange(percentage: Double): String = (if (percentage > 0) "+" else "") + percent.get()!!.format(percentage / 100)
+fun formatChange(percentage: Double): String = if (!percentage.isFinite()) "—" else (if (percentage > 0) "+" else "") + percent.get()!!.format(percentage / 100)
 
 /** What a screen reader says: "12 euros con 34 céntimos", with its sign in words. */
 fun spokenMoney(minor: Long, currency: String = "EUR"): String {
@@ -77,6 +77,13 @@ fun estimateEuroMinor(minor: Long, currency: String, rate: Double): Long? {
 
 fun LocalDate.short(): String = format(shortDay)
 
+private val shortDayYear = DateTimeFormatter.ofPattern("d MMM yyyy", SPANISH)
+
+/** As [short], plus the year when it is not the one of [today]: "3 abr" is ambiguous in a list that goes back years. */
+fun LocalDate.short(today: LocalDate): String = if (year == today.year) short() else format(shortDayYear)
+
 /** Accepts "12", "12,5" and "1.234,56". Returns null for anything that is not a positive amount. */
-fun parseTypedAmount(text: String): Long? =
-    io.github.danix29.piggybank.core.AmountParser.findAll("${text.trim()} €").singleOrNull()?.minor?.takeIf { it >= 0 }
+fun parseTypedAmount(text: String): Long? {
+    if (io.github.danix29.piggybank.core.Calc.isOperation(text)) return io.github.danix29.piggybank.core.Calc.evalMinor(text)?.takeIf { it >= 0 }
+    return io.github.danix29.piggybank.core.AmountParser.findAll("${text.trim()} €").singleOrNull()?.minor?.takeIf { it >= 0 }
+}

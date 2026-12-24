@@ -11,9 +11,16 @@ import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
 
 val typedDate: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/uuuu")
-private val strictDate = DateTimeFormatter.ofPattern("d/M/uuuu").withResolverStyle(ResolverStyle.STRICT)
 
-fun parseTypedDate(text: String): LocalDate? = runCatching { LocalDate.parse(text.trim(), strictDate) }.getOrNull()
+private val flexibleDates = listOf("d/M/uuuu", "d-M-uuuu", "d.M.uuuu", "d/M/uu", "d-M-uu", "d.M.uu").map { DateTimeFormatter.ofPattern(it).withResolverStyle(ResolverStyle.STRICT) }
+
+/** "15/12/2026", "15-12-2026", "15.12.26"; "hoy" and "ayer" count too. */
+fun parseTypedDate(text: String, today: LocalDate = LocalDate.now()): LocalDate? {
+    val typed = text.trim().lowercase()
+    if (typed == "hoy") return today
+    if (typed == "ayer") return today.minusDays(1)
+    return flexibleDates.firstNotNullOfOrNull { runCatching { LocalDate.parse(typed, it) }.getOrNull() }
+}
 
 /** "Hoy", "Ayer" or the long date, for the title of a day in a list. */
 fun dayLabel(day: LocalDate, today: LocalDate, long: DateTimeFormatter): String = when (day) {

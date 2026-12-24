@@ -34,9 +34,16 @@ import io.github.danix29.piggybank.capture.NoticeListener
 import io.github.danix29.piggybank.core.HomeBlock
 import io.github.danix29.piggybank.core.HomeLayout
 import io.github.danix29.piggybank.core.MonthSummary
+import io.github.danix29.piggybank.core.Pace
 import io.github.danix29.piggybank.core.Reason
 import io.github.danix29.piggybank.core.Silent
 import io.github.danix29.piggybank.core.dailyAllowance
+import io.github.danix29.piggybank.core.dailyTotals
+import io.github.danix29.piggybank.core.dueLabel
+import io.github.danix29.piggybank.core.paceAgainst
+import io.github.danix29.piggybank.core.percentChange
+import io.github.danix29.piggybank.core.projectMonthExpense
+import io.github.danix29.piggybank.core.savedPercent
 import io.github.danix29.piggybank.core.silentSources
 import io.github.danix29.piggybank.core.weeklyCardDue
 import io.github.danix29.piggybank.core.weeklyCardMonday
@@ -72,14 +79,24 @@ fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> U
         Muted("Ingresos ${formatMoney(summary.income)}  ·  Gastos ${formatMoney(summary.expense)}")
         if (previous.expense > 0) {
             val change = summary.expense - previous.expense
-            Muted("${formatMoney(kotlin.math.abs(change))} ${if (change > 0) "más" else "menos"} de gasto que el mes anterior")
+            val percent = percentChange(previous.expense, summary.expense)?.let { " (${if (it > 0) "+" else ""}$it %)" }.orEmpty()
+            Muted("${formatMoney(kotlin.math.abs(change))} ${if (change > 0) "más" else "menos"} de gasto que el mes anterior$percent")
         }
+        savedPercent(summary.income, summary.expense)?.let { Muted(if (it >= 0) "Has ahorrado el $it % de tus ingresos" else "Has gastado un ${-it} % más de lo que has ingresado") }
 
         if (back == 0) {
             val budget = state.budgetSettings.totalMinor ?: state.budgets.values.sum().takeIf { it > 0 }
-            dailyAllowance(budget ?: 0, summary.expense, LocalDate.now(state.zone))?.let {
+            val now = LocalDate.now(state.zone)
+            dailyAllowance(budget ?: 0, summary.expense, now)?.let {
                 Muted(if (it >= 0) "Te quedan ${formatMoney(it)} al día este mes" else "Has pasado el presupuesto del mes")
             }
+            val projected = projectMonthExpense(summary.expense, now.dayOfMonth, now.lengthOfMonth(), 0)
+            when (paceAgainst(budget ?: 0, projected)) {
+                Pace.OVER -> Muted("A este ritmo acabarás el mes en ${formatMoney(projected)}, por encima del presupuesto")
+                Pace.CLOSE -> Muted("A este ritmo acabarás el mes en ${formatMoney(projected)}, justo al límite")
+                else -> Unit
+            }
+            dailyTotals(state.lines, YearMonth.from(now))[now]?.takeIf { it.expense > 0 }?.let { Muted("Hoy has gastado ${formatMoney(it.expense)}") }
         }
         ImportCard()
         OnboardingCard(state, act, onSettings)
@@ -106,7 +123,8 @@ fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> U
             when (block) {
                 HomeBlock.REVIEWS -> {
                     if (state.reviews.isNotEmpty()) {
-                        Section("Por revisar (${state.reviews.size})") { state.reviews.take(5).forEach { ReviewCard(it, state, act, onOpen) } }
+                        Section("Por revisar (${state.reviews.size})") { state.reviews.take(5).forEach { ReviewCard(it, state, act, onOpen) }
+                            if (state.reviews.size > 5) Muted("y ${state.reviews.size - 5} más en Movimientos → Por revisar") }
                     }
                 }
                 HomeBlock.UPCOMING -> {
@@ -118,12 +136,15 @@ fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> U
                                 val account = state.accountLabel(payment.accountId)
                                 Line(
                                     payment.name,
-                                    if (missing == null) "${due.short()} · $account" else "${due.short()} · Faltan ${formatMoney(missing.missingMinor)} en $account",
+                                    dueLabel(due.toEpochDay() - LocalDate.now(state.zone).toEpochDay()).let { whenDue ->
+                                        if (missing == null) "$whenDue · ${due.short()} · $account" else "$whenDue · ${due.short()} · Faltan ${formatMoney(missing.missingMinor)} en $account"
+                                    },
                                     formatMoney(payment.amountMinor),
                                     if (missing == null) MaterialTheme.colorScheme.onSurface else LocalMoneyColors.current.warning,
                                     onClick = onPlan,
                                 )
                             }
+                            if (state.recurring.size > 3) Line("Ver los ${state.recurring.size} pagos", onClick = onPlan)
                 }
             }
                 }
