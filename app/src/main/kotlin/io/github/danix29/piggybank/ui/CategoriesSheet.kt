@@ -64,7 +64,7 @@ fun CategoriesSheet(state: UiState, act: Act, onClose: () -> Unit) {
         Muted("Cada una cuenta dentro de una de las de siempre, que es la que conocen las gráficas, los presupuestos y tu Excel.")
         if (state.customCategories.isEmpty()) Muted("Todavía no has creado ninguna.")
         state.customCategories.forEach { own ->
-            val used = state.movements.count { it.subcategory == own.id }
+            val used = state.usesOfCustom[own.id] ?: 0
             Line("${own.icon}  ${own.name}", "Cuenta en ${own.parent.label} · ${if (used == 1) "1 movimiento" else "$used movimientos"}", onClick = { editing = own })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

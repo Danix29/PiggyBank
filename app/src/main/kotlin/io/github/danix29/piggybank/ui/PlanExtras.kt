@@ -154,7 +154,7 @@ fun SubscriptionsSection(state: UiState, act: Act) {
             subs.forEach { Line(it.name, it.frequency.label, formatMoney(yearlyCost(it.toCore())) + " /año") }
         }
         subs.filter { it.isForgotten(state, today) }.forEach { sub ->
-            val months = state.movements.count { it.recurringId == sub.id }
+            val months = state.chargesOf[sub.id]?.size ?: 0
             Panel(highlight = true) {
                 Text("¿Sigues usando ${sub.name}?", fontWeight = FontWeight.Medium)
                 Muted("Llevas $months cobros y son ${formatMoney(yearlyCost(sub.toCore()))} al año.")
@@ -172,7 +172,7 @@ private fun askedKey(id: Long) = "sub.ok.$id"
 
 /** Paid for a year or more, costly, and not confirmed as useful in the last months. */
 private fun RecurringEntity.isForgotten(state: UiState, today: LocalDate): Boolean {
-    val charges = state.movements.filter { it.recurringId == id }
+    val charges = state.chargesOf[id].orEmpty()
     if (charges.size < REVIEW_MONTHS || yearlyCost(toCore()) < REVIEW_YEARLY) return false
     val asked = state.appSettings[askedKey(id)]?.toLongOrNull() ?: return true
     return today.toEpochDay() - asked > ASKED_DAYS

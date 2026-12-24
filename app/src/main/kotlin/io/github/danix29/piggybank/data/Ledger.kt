@@ -1216,9 +1216,15 @@ fun followersOf(rule: RuleEntity, rules: List<RuleEntity>, movements: List<Movem
 }
 
 /** Current balance of every account whose starting point is known. */
-fun balances(accounts: List<AccountEntity>, movements: List<MovementEntity>): Map<String, Long> =
-    accounts.filter { it.openingMinor != null }.associate { account ->
-        account.id to account.openingMinor!! + movements.sumOf {
-            if (it.accountId == account.id && it.at > account.openingAt && !it.pending && !it.imported) it.amountMinor else 0L
-        }
+fun balances(accounts: List<AccountEntity>, movements: List<MovementEntity>): Map<String, Long> {
+    val known = accounts.filter { it.openingMinor != null }
+    if (known.isEmpty()) return emptyMap()
+    // One pass over the movements instead of one per account.
+    val byId = known.associateBy { it.id }
+    val sums = HashMap<String, Long>()
+    for (m in movements) {
+        val account = m.accountId?.let(byId::get) ?: continue
+        if (m.at > account.openingAt && !m.pending && !m.imported) sums.merge(account.id, m.amountMinor, Long::plus)
     }
+    return known.associate { it.id to it.openingMinor!! + (sums[it.id] ?: 0L) }
+}

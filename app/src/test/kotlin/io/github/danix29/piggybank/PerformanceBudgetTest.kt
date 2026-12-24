@@ -2,6 +2,7 @@ package io.github.danix29.piggybank
 
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Kind
+import io.github.danix29.piggybank.core.isIn
 import io.github.danix29.piggybank.data.AccountEntity
 import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.ui.Filter
@@ -106,5 +107,44 @@ class HabitsOfTest {
         assertEquals(18, habits.longestRun) // 1..18
         assertEquals(0, habits.savingMonths)
         assertEquals(0L, habits.roundUp)
+    }
+}
+
+class StateIndexesTest {
+    private val zone = ZoneId.of("Europe/Madrid")
+    private fun m(id: Long, day: LocalDate, minor: Long, recurring: Long? = null, custom: Long? = null) = MovementEntity(
+        id = id, uid = "$id", amountMinor = minor, concept = "Comercio $id", kind = Kind.CARD,
+        at = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli(), accountId = "b100", category = Category.FOOD, recurringId = recurring, subcategory = custom,
+    )
+    private val dec = LocalDate.of(2026, 12, 20)
+    private val state = UiState(
+        movements = listOf(m(1, dec, -500, recurring = 7), m(2, dec, -700, custom = 3), m(3, dec.minusMonths(1), -900, recurring = 7, custom = 3), m(4, dec, 1_000)),
+        tags = mapOf(1L to setOf("viaje"), 3L to setOf("viaje", "otro"), 4L to setOf("viaje")),
+        accounts = listOf(AccountEntity("b100", "B100")), zone = zone,
+    )
+
+    @Test fun `movements by day and by month keep the order of the list`() {
+        assertEquals(listOf(1L, 2L, 4L), state.movementsOn(dec).map { it.id })
+        assertEquals(emptyList<Long>(), state.movementsOn(dec.plusDays(1)).map { it.id })
+        assertEquals(listOf(3L), state.movementsIn(YearMonth.of(2026, 11)).map { it.id })
+    }
+
+    @Test fun `charges, own category uses and spending by tag`() {
+        assertEquals(listOf(1L, 3L), state.chargesOf.getValue(7).map { it.id })
+        assertEquals(2, state.usesOfCustom[3])
+        // Only what is spending counts: the income of the movement 4 does not.
+        assertEquals(1_400L, state.spentByTag["viaje"])
+        assertEquals(900L, state.spentByTag["otro"])
+    }
+
+    @Test fun `balances add up the same with one pass`() {
+        val accounts = listOf(AccountEntity("b100", "B100", openingMinor = 10_000, openingAt = 0), AccountEntity("x", "X", openingMinor = null), AccountEntity("y", "Y", openingMinor = 5, openingAt = Long.MAX_VALUE))
+        val result = io.github.danix29.piggybank.data.balances(accounts, state.movements)
+        assertEquals(mapOf("b100" to 10_000L - 500 - 700 - 900 + 1_000, "y" to 5L), result)
+    }
+
+    @Test fun `month and day checks agree with the long way`() {
+        val day = LocalDate.of(2026, 12, 31)
+        assertTrue(day.isIn(YearMonth.of(2026, 12)) && !day.isIn(YearMonth.of(2025, 12)) && !day.isIn(YearMonth.of(2026, 11)))
     }
 }

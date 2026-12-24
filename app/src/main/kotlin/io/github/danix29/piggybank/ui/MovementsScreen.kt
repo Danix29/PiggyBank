@@ -83,6 +83,7 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
     val days = remember(shown, filter.sort) { if (filter.sort == Sort.DATE) shown.groupBy { state.dayOf(it) }.toList() else listOf(null to shown) }
     // What was selected and no longer exists, for instance after a delete, is forgotten.
     val picked = remember(selected, state) { selected.filter { state.movement(it) != null } }
+    val pickedSet = remember(picked) { picked.toHashSet() }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 96.dp)) {
@@ -124,7 +125,7 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
                 }
             }
             items(movements, key = { "m${it.id}" }) { movement ->
-                val on = movement.id in picked
+                val on = movement.id in pickedSet
                 val row = @Composable {
                     MovementRow(
                         movement, state, showDate = day == null, selected = on,
