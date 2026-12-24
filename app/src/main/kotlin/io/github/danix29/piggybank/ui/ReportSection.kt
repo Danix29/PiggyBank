@@ -31,8 +31,8 @@ fun ReportSection(state: UiState, month: YearMonth, lines: List<LedgerLine>) {
         Muted("Informe del mes en PDF o los movimientos en CSV. Se generan en tu móvil y los guardas donde quieras.")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SecondaryButton("Informe PDF") { pdf.launch("PiggyBank ${month}.pdf") }
-            SecondaryButton("CSV del mes") { export("PiggyBank $month", state.movements.filter { YearMonth.from(it.date(state.zone)) == month }) }
-            SecondaryButton("CSV del año") { export("PiggyBank ${month.year}", state.movements.filter { it.date(state.zone).year == month.year }) }
+            SecondaryButton("CSV del mes") { export("PiggyBank $month", state.movementsIn(month)) }
+            SecondaryButton("CSV del año") { export("PiggyBank ${month.year}", state.movements.filter { state.dayOf(it).year == month.year }) }
         }
     }
 }

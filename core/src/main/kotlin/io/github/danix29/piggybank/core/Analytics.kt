@@ -20,7 +20,7 @@ data class Spend(
     val tags: Set<String> = emptySet(),
 )
 
-fun List<Spend>.inMonth(month: YearMonth) = filter { YearMonth.from(it.date) == month }
+fun List<Spend>.inMonth(month: YearMonth) = filter { it.date.isIn(month) }
 fun List<Spend>.inYear(year: Int) = filter { it.date.year == year }
 fun List<Spend>.ofAccounts(accounts: Set<String>) = if (accounts.isEmpty()) this else filter { it.accountId in accounts }
 
@@ -186,3 +186,6 @@ fun dayFigures(spends: List<Spend>, month: YearMonth, untilDay: Int): DayFigures
     val busiest = perDay.entries.filter { it.value > 0 }.maxWithOrNull(compareBy<Map.Entry<LocalDate, Long>> { it.value }.thenBy { it.key })?.let { it.key to it.value }
     return DayFigures(total, total / days, busiest, (1..days).count { (perDay[month.atDay(it)] ?: 0) <= 0 })
 }
+
+/** Same as `YearMonth.from(this) == month`, without creating an object for each date of a long list. */
+fun LocalDate.isIn(month: YearMonth): Boolean = year == month.year && monthValue == month.monthValue

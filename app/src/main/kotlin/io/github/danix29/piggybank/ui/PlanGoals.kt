@@ -256,7 +256,7 @@ fun TripsSection(state: UiState, act: Act) {
         state.trips.forEach { entity ->
             val trip = entity.toCore()
             val tag = tripTag(trip)
-            val spent = state.movements.filter { it.amountMinor < 0 && !it.internal && !it.pending && tag in state.tags[it.id].orEmpty() }.sumOf { -it.amountMinor }
+            val spent = state.spentByTag[tag] ?: 0L
             val active = trip.covers(today.toEpochDay())
             Panel(highlight = active, onClick = { editing = entity }) {
                 Line(trip.name, "${LocalDate.ofEpochDay(trip.startDay).short()} – ${LocalDate.ofEpochDay(trip.endDay).short()}" + if (active) " · en curso" else "", formatMoney(spent) + (trip.budgetMinor?.let { " / ${formatMoney(it)}" } ?: ""))
