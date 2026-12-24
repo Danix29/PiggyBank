@@ -18,6 +18,7 @@ import io.github.danix29.piggybank.sync.investmentRows
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -89,6 +90,19 @@ class Phase6SyncTest {
         for (bad in listOf("piggybank://pair?u=%ZZ&k=$secret", "piggybank://pair?u=%&k=$secret", "piggybank://pair?u=https%3A%2F%2Fscript.google.com%2Fmacros%2Fs%2Fabc-1%2Fexec&k=%E0%A4%A", "piggybank://pair?")) {
             assertNull(bad, PairingCode.parse(bad))
         }
+    }
+
+    @Test fun `busy and internal errors have their own explanation`() {
+        assertTrue(explainBridgeError("busy").contains("ocupada"))
+        assertTrue(explainBridgeError("internal error").contains("Ejecuciones"))
+        assertTrue(explainBridgeError("something else").contains("rechazado"))
+        // They are retried (an IOException), and the cause travels so it can be shown if the retries run out.
+        for (cause in listOf("busy", "internal error")) {
+            val e = assertThrows(java.io.IOException::class.java) { checkReply("""{"ok":false,"error":"$cause"}""") }
+            assertEquals(cause, e.message)
+            assertFalse(e is PermanentBridgeException)
+        }
+        assertEquals("refused", assertThrows(java.io.IOException::class.java) { checkReply("""{"ok":false,"error":"whatever"}""") }.message)
     }
 
     @Test fun `permanent errors keep their cause and are explained`() {

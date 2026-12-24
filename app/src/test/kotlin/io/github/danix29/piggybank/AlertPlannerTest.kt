@@ -38,6 +38,16 @@ class AlertPlannerTest {
         accounts, balances(accounts, movements), summarize(movements.map { it.line(zone) }, YearMonth.from(on)).byCategory, budgets, recurring, on, 3,
     )
 
+    @Test fun `alerts that carry amounts show them even in discreet mode`() {
+        Discreet.on = true
+        try {
+            val alert = plan(listOf(account), recurring = listOf(gym)).single()
+            assertTrue(alert.text, "20,00" in alert.text && Discreet.MASK !in alert.text)
+        } finally {
+            Discreet.on = false
+        }
+    }
+
     @Test fun `shortfall tells the amount and the account`() {
         val alert = plan(listOf(account), recurring = listOf(gym)).single()
         assertEquals("shortfall:7:2026-12-15:advance", alert.key)

@@ -6,6 +6,7 @@ Personal finance tracker for Android that builds your ledger from bank and walle
 - **Categories that learn** from your corrections, monthly summary and budgets with alerts.
 - **Bank statements** in PDF or CSV, also shared straight from the app of the bank, read on the phone and added to the account you choose without repeating anything.
 - **Investments**: funds, ETFs, shares, crypto and pension plans with their value, gain and net worth. Prices are public and only requested while the app is open.
+- **Fast to use**: search ignores accents and finds amounts, amount fields calculate (`12,5+3`), select many movements and export them.
 - **Charts and calendar**: net per day, income against expenses, spending pace, month forecast and year summary.
 - **Recurring payments** with a warning when an account will not have enough balance.
 - **Encrypted backup** in a file of your own, protected with a password.
@@ -35,7 +36,7 @@ node --test bridge/code.test.mjs
 python -m pytest desktop      # the tests that need Excel are skipped when it is not installed
 ```
 
-More: [architecture](docs/architecture.md), [how to contribute](CONTRIBUTING.md), [security](SECURITY.md), [changelog](CHANGELOG.md).
+More: [what leaves the phone](docs/privacy.md), [sync](docs/sync.md), [FAQ](docs/faq.md), [architecture](docs/architecture.md), [how to contribute](CONTRIBUTING.md), [security](SECURITY.md), [changelog](CHANGELOG.md).
 
 ## Privacy
 
