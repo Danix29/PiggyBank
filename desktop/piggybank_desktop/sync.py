@@ -21,6 +21,7 @@ log = logging.getLogger("piggybank")
 # Fixed layout of the sheet: date, icon, concept, category, type, amount, internal, weight, notes, account, ID.
 DATE, ICON, CONCEPT, CATEGORY, TYPE, AMOUNT, INTERNAL, WEIGHT, NOTES, ACCOUNT, UID = range(1, 12)
 _EURO_PER_BAR = 562.5
+_MAX_BARS = 40  # an unusual amount must not fill the cell with hundreds of bars
 
 
 def _text(value: str) -> str:
@@ -120,7 +121,7 @@ def _write(sheet: Any, row: int, change: Change, config: Config, date_format: st
     sheet.Range(sheet.Cells(row, DATE), sheet.Cells(row, WEIGHT)).Value = ((
         excel_day(change.date), config.icons.get(change.category, ""), _text(change.concept),
         _text(config.labels.get(change.category, change.category)), _text(change.type), amount,
-        "SI" if change.internal else "NO", "▮" * max(1, round(abs(amount) / _EURO_PER_BAR)),
+        "SI" if change.internal else "NO", "▮" * min(_MAX_BARS, max(1, round(abs(amount) / _EURO_PER_BAR))),
     ),)
     sheet.Range(sheet.Cells(row, ACCOUNT), sheet.Cells(row, UID)).Value = ((_text(change.account), _text(change.uid)),)
     label = config.labels.get(change.category, change.category)

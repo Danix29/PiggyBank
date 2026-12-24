@@ -24,7 +24,7 @@ data class Statement(
     /** The layout it was recognised as: Revolut, Trade Republic or nothing in particular. */
     val profile: String? = null,
 ) {
-    val lastBalance: Long? get() = rows.last().balanceMinor
+    val lastBalance: Long? get() = rows.lastOrNull()?.balanceMinor
 
     /** Units the statement says were bought (positive) or sold (negative) of each security. */
     val positions: Map<String, Double> get() = rows.filter { it.isin != null && it.units != null }

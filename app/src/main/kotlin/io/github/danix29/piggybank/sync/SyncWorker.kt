@@ -73,6 +73,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             throw e
         } catch (e: PermanentBridgeException) {
             Log.w(TAG, "script without the new actions: ${e.message}")
+        } catch (e: kotlinx.serialization.SerializationException) {
+            // A reply that is not what this version expects: the movements went through, so the extras wait for the next sync.
+            Log.w(TAG, "extras not understood: ${e.javaClass.simpleName}")
         } catch (e: IOException) {
             Log.w(TAG, "extras postponed: ${e.javaClass.simpleName}")
         }

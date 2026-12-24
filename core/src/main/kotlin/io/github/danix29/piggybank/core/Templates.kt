@@ -46,9 +46,22 @@ object Templates {
         return template.takeIf { abs(read.amount.minor) == abs(wanted.minor) }
     }
 
+    private class Budgeted(private val text: String, private var left: Int = STEPS) : CharSequence {
+        override val length get() = text.length
+        override fun get(index: Int): Char {
+            check(--left >= 0) { "pattern too slow" }
+            return text[index]
+        }
+        override fun subSequence(startIndex: Int, endIndex: Int): CharSequence = text.subSequence(startIndex, endIndex)
+        override fun toString() = text
+    }
+
+    private const val STEPS = 200_000
+
     fun read(template: ReadingTemplate, notice: Notice): Parsed? {
         if (notice.source != template.source) return null
-        val match = runCatching { Regex(template.pattern, RegexOption.DOT_MATCHES_ALL).matchEntire(notice.text.trim()) }.getOrNull() ?: return null
+        // The pattern may come from a backup: a runaway one gives up after a fixed number of steps instead of freezing the listener.
+        val match = runCatching { Regex(template.pattern, RegexOption.DOT_MATCHES_ALL).matchEntire(Budgeted(notice.text.trim())) }.getOrNull() ?: return null
         val raw = match.groups["amount"]?.value ?: return null
         val money = AmountParser.findAll(if (raw.any { it in "€$£" } || raw.any(Char::isLetter)) raw else "$raw €").firstOrNull() ?: return null
         if (money.minor == 0L) return null

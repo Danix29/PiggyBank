@@ -142,3 +142,35 @@ def test_version_and_doctor_commands(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert main_module.doctor() == 0
     assert main_module.status(as_json=True) == 0
     assert json.loads(capsys.readouterr().out.splitlines()[-1])["sheet"] == "Movimientos"
+
+
+def test_the_weight_bar_of_a_huge_amount_is_capped() -> None:
+    from types import SimpleNamespace
+
+    from piggybank_desktop import sync as sync_module
+
+    written: list[object] = []
+
+    class Cell:
+        def __init__(self) -> None:
+            self.NumberFormatLocal = ""
+            self.Value = None
+
+    class Rng:
+        def __init__(self) -> None:
+            self.Value = None
+
+    class Sheet:
+        def Cells(self, *_: int) -> Cell:  # noqa: N802 - COM naming
+            return Cell()
+
+        def Range(self, *_: object) -> Rng:  # noqa: N802
+            rng = Rng()
+            written.append(rng)
+            return rng
+
+    change = SimpleNamespace(amount_minor=-100_000_000_00, date="2026-12-24", category="x", type="Gasto", concept="c", internal=False, account="a", uid="u1", note="")
+    config = SimpleNamespace(icons={}, labels={})
+    sync_module._write(Sheet(), 5, change, config, "dd/mm/yyyy")  # type: ignore[arg-type]
+    weight = written[0].Value[0][7]
+    assert weight == "▮" * 40
