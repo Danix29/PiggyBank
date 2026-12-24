@@ -21,7 +21,7 @@ private data class ListedRelease(@kotlinx.serialization.SerialName("tag_name") v
 
 /** The newest published release, tests included. Null unless its tag looks like one of ours. */
 fun newestTag(listing: String): String? = runCatching { Json { ignoreUnknownKeys = true }.decodeFromString<List<ListedRelease>>(listing) }
-    .getOrNull()?.firstOrNull { !it.draft }?.tag?.takeIf { Regex("""v\d+\.\d+\.\d+""").matches(it) }
+    .getOrNull()?.firstOrNull { !it.draft }?.tag?.takeIf { tagPattern.matches(it) }
 
 @Serializable
 data class ReleaseInfo(val versionCode: Int, val versionName: String, val sha256: String) {
@@ -30,6 +30,7 @@ data class ReleaseInfo(val versionCode: Int, val versionName: String, val sha256
 }
 
 private val json = Json { ignoreUnknownKeys = true }
+private val tagPattern = Regex("""v\d+\.\d+\.\d+""")
 private val versionPattern = Regex("""\d+\.\d+\.\d+""")
 private val hashPattern = Regex("[0-9a-f]{64}")
 

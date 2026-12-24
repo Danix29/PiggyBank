@@ -24,7 +24,8 @@ private val currencyWords = setOf("€", "EUR", "euro", "euros")
 
 private class Word(val text: String, val range: IntRange)
 
-private fun wordsOf(text: String): List<Word> = Regex("""\S+""").findAll(text).map { Word(it.value, it.range) }.toList()
+private val wordPattern = Regex("""\S+""")
+private fun wordsOf(text: String): List<Word> = wordPattern.findAll(text).map { Word(it.value, it.range) }.toList()
 
 /**
  * The user marks the amount and the shop on one notice that could not be read, and the app learns that wording.

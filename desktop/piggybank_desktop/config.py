@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import os
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 import win32crypt
@@ -33,10 +33,14 @@ class Config:
     investments: str = "Inversiones"
     """Runs in a row that failed; the Windows notice comes only at the third."""
     failures: int = 0
+    """When the last sync finished well (ISO, local time)."""
+    last_ok: str = ""
 
     @classmethod
     def load(cls, path: Path = CONFIG) -> Config:
-        return cls(**json.loads(path.read_text(encoding="utf-8")))
+        """Keys from a newer or older version are ignored, so changing version never leaves the tool unable to start."""
+        known = {f.name for f in fields(cls)}
+        return cls(**{key: value for key, value in json.loads(path.read_text(encoding="utf-8")).items() if key in known})
 
     def save(self, path: Path = CONFIG) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)

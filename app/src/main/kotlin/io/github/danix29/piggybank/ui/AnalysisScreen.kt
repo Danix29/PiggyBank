@@ -30,6 +30,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
@@ -62,7 +65,10 @@ fun YearMonth.title(): String = format(monthName).replaceFirstChar { it.uppercas
 fun MonthHeader(back: Int, onChange: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         IconButton(onClick = { onChange(back + 1) }) { Glyph(R.drawable.ic_back, "Mes anterior") }
-        Text(YearMonth.now().minusMonths(back.toLong()).title(), style = MaterialTheme.typography.titleMedium)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(YearMonth.now().minusMonths(back.toLong()).title(), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+            if (back > 0) TextButton(onClick = { onChange(0) }) { Text("Ir a este mes") }
+        }
         IconButton(onClick = { onChange(back - 1) }, enabled = back > 0) {
             Glyph(R.drawable.ic_next, "Mes siguiente", if (back > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant)
         }

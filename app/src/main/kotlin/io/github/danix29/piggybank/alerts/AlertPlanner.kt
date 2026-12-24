@@ -10,7 +10,7 @@ import io.github.danix29.piggybank.core.shortfalls
 import io.github.danix29.piggybank.data.AccountEntity
 import io.github.danix29.piggybank.data.BudgetEntity
 import io.github.danix29.piggybank.data.RecurringEntity
-import io.github.danix29.piggybank.formatMoney
+import io.github.danix29.piggybank.formatMoneyPlain
 import io.github.danix29.piggybank.short
 import java.time.Duration
 import java.time.LocalDate
@@ -42,7 +42,7 @@ fun planAlerts(
         Alert(
             key = "shortfall:${it.recurringId}:${it.due}:${if (dueNow) "today" else "advance"}",
             title = "Saldo insuficiente para ${names[it.recurringId]}",
-            text = (if (showAmounts) "Faltan ${formatMoney(it.missingMinor)} en ${labels[it.accountId]} " else "No hay saldo suficiente en ${labels[it.accountId]} ") +
+            text = (if (showAmounts) "Faltan ${formatMoneyPlain(it.missingMinor)} en ${labels[it.accountId]} " else "No hay saldo suficiente en ${labels[it.accountId]} ") +
                 if (it.due == today) "para el cobro de hoy." else "para el cobro del ${it.due.short()}.",
         )
     }
@@ -54,7 +54,7 @@ fun planAlerts(
             // The key of the usual threshold is the one it always had, so nothing already sent is sent again.
             key = "budget:$key:$month:$level" + if (level == BudgetLevel.WARNING && options.warnPercent != 80) ":${options.warnPercent}" else "",
             title = if (level == BudgetLevel.EXCEEDED) "Presupuesto superado" else "Presupuesto casi agotado",
-            text = if (showAmounts) "$name: ${formatMoney(used)} de ${formatMoney(limit)}."
+            text = if (showAmounts) "$name: ${formatMoneyPlain(used)} de ${formatMoneyPlain(limit)}."
             else "$name: ${if (level == BudgetLevel.EXCEEDED) "has pasado el límite" else "estás cerca del límite"}.",
         )
     }
@@ -65,14 +65,14 @@ fun planAlerts(
     val rises = recurring.filter { !it.paused && !it.income && priceRose(it.amountMinor, it.lastChargeMinor) }.map {
         Alert(
             key = "price:${it.id}:${it.lastChargeMinor}", title = "Ha subido ${it.name}",
-            text = if (showAmounts) "Ahora cobran ${formatMoney(it.lastChargeMinor!!)}, antes ${formatMoney(it.amountMinor)}." else "El último cobro es más alto de lo habitual.",
+            text = if (showAmounts) "Ahora cobran ${formatMoneyPlain(it.lastChargeMinor!!)}, antes ${formatMoneyPlain(it.amountMinor)}." else "El último cobro es más alto de lo habitual.",
         )
     }
     val week = today.with(java.time.DayOfWeek.MONDAY)
     val low = accounts.filter { account -> account.minBalanceMinor != null && (balances[account.id] ?: Long.MAX_VALUE) < account.minBalanceMinor }.map {
         Alert(
             key = "low:${it.id}:$week", title = "Saldo bajo en ${it.label}",
-            text = if (showAmounts) "Tienes ${formatMoney(balances.getValue(it.id))}, por debajo de ${formatMoney(it.minBalanceMinor!!)}." else "Está por debajo del mínimo que pusiste.",
+            text = if (showAmounts) "Tienes ${formatMoneyPlain(balances.getValue(it.id))}, por debajo de ${formatMoneyPlain(it.minBalanceMinor!!)}." else "Está por debajo del mínimo que pusiste.",
         )
     }
     return missing + over + rises + low

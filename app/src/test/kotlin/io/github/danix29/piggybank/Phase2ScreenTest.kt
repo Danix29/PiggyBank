@@ -84,14 +84,14 @@ class Phase2ScreenTest {
         runBlocking { app.ledger.addManual(-500, "Otra compra", Category.FOOD, "cash", System.currentTimeMillis() - 120_000) }
         compose.waitUntil(5_000) { runCatching { compose.onNodeWithText("Otra compra").assertExists() }.isSuccess }
         compose.onNodeWithText("Compra grande").performTouchInput { longClick() }
-        compose.onNodeWithText("1 elegido").assertExists()
+        compose.onNodeWithText("1 elegido", substring = true).assertExists()
         compose.onNodeWithText("Otra compra").performClick()
-        compose.onNodeWithText("2 elegidos").assertExists()
+        compose.onNodeWithText("2 elegidos", substring = true).assertExists()
         compose.onNodeWithText("Etiqueta").performClick()
         compose.onNode(hasText("Etiqueta") and hasSetTextAction()).performTextInput("Japón 2027")
         compose.onNodeWithText("Añadir").performClick()
         compose.waitUntil(5_000) { runBlocking { dao.allTags().size } == 2 }
         assertEquals(setOf("japón-2027"), runBlocking { dao.allTags().map { it.tag }.toSet() })
-        compose.waitUntil(5_000) { runCatching { compose.onNodeWithText("2 elegidos").assertDoesNotExist() }.isSuccess }
+        compose.waitUntil(5_000) { runCatching { compose.onNodeWithText("2 elegidos", substring = true).assertDoesNotExist() }.isSuccess }
     }
 }

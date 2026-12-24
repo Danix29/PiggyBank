@@ -45,6 +45,9 @@ android {
         }
     }
 
+    // The app speaks Spanish and English; the translations the libraries bring for other languages only add weight.
+    androidResources { localeFilters += listOf("es", "en") }
+    packaging { resources.excludes += listOf("/META-INF/{AL2.0,LGPL2.1}", "DebugProbesKt.bin", "kotlin-tooling-metadata.json") }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

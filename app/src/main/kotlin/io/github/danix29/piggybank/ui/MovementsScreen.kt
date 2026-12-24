@@ -34,6 +34,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -60,6 +62,9 @@ private val dayName = DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM yyyy", SPAN
 
 private const val PAGE = 200
 
+/** Longer than any shop name or bank text; a pasted paragraph does not belong in a concept. */
+const val MAX_CONCEPT = 120
+
 @Composable
 fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
     var filter by rememberSaveable { mutableStateOf(Filter()) }
@@ -68,21 +73,30 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
     var more by rememberSaveable { mutableStateOf(false) }
     var transfer by rememberSaveable { mutableStateOf(false) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
-    val others = remember(state) { state.movements.count { it.category == Category.OTHER && it.subcategory == null && !it.categoryByUser && !it.pending && !it.internal && it.amountMinor != 0L } }
+    val others = state.uncategorized.size
     var action by rememberSaveable { mutableStateOf<BulkAction?>(null) }
     val remove = LocalUndoable.current
     val export = rememberCsvExport(state)
     val found = remember(state, filter) { state.filtered(filter, LocalDate.now(state.zone)) }
     // Only the first page is grouped and drawn. The next one is added when the end of the list comes into view.
     val shown = remember(found, limit) { found.take(limit) }
-    val days = remember(shown, filter.sort) { if (filter.sort == Sort.DATE) shown.groupBy { it.date(state.zone) }.toList() else listOf(null to shown) }
+    val days = remember(shown, filter.sort) { if (filter.sort == Sort.DATE) shown.groupBy { state.dayOf(it) }.toList() else listOf(null to shown) }
     // What was selected and no longer exists, for instance after a delete, is forgotten.
     val picked = remember(selected, state) { selected.filter { state.movement(it) != null } }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 96.dp)) {
         item {
-            if (picked.isNotEmpty()) SelectionBar(picked.size, { action = it }, { selected = emptyList() }) else {
-                OutlinedTextField(filter.query, { filter = filter.copy(query = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Buscar") })
+            if (picked.isNotEmpty()) SelectionBar(
+                picked.size, picked.mapNotNull { state.movement(it) }.filter { it.currency == "EUR" }.sumOf { it.amountMinor }, { action = it }, { selected = emptyList() },
+                onAll = { selected = found.map { it.id } }, onExport = { export("PiggyBank selección", picked.mapNotNull { state.movement(it) }) },
+            ) else {
+                OutlinedTextField(
+                    filter.query, { filter = filter.copy(query = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Buscar") },
+                    placeholder = { Text("café -leche >5 \"frase exacta\"") },
+                    keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                    trailingIcon = { if (filter.query.isNotEmpty()) TextButton(onClick = { filter = filter.copy(query = "") }) { Text("Borrar") } },
+                )
                 FilterRow(filter, state, onMore = { more = true }) { filter = it }
                 Row {
                     TextButton(onClick = { transfer = true }) { Text("Nuevo traspaso") }
@@ -91,19 +105,30 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
                 }
             }
             if (filter.isActive && found.isNotEmpty()) {
-                val count = if (found.size == 1) "1 movimiento" else "${found.size} movimientos"
+                val count = io.github.danix29.piggybank.core.plural(found.size, "movimiento", "movimientos")
                 Text("$count · Total: ${formatSigned(totalOf(found, filter))}", Modifier.padding(top = 8.dp), fontWeight = FontWeight.Medium)
             }
         }
-        if (days.isEmpty()) item { Muted(if (!filter.isActive) "Todavía no hay movimientos." else "Sin resultados.", Modifier.padding(top = 24.dp)) }
+        if (days.isEmpty()) item {
+            Column(Modifier.padding(top = 24.dp)) {
+                Muted(if (!filter.isActive) "Todavía no hay movimientos. Añade el primero con el botón +." else "Sin resultados.")
+                if (filter.isActive) TextButton(onClick = { filter = Filter() }) { Text("Quitar filtros") }
+            }
+        }
         days.forEach { (day, movements) ->
-            if (day != null) item(key = day.toEpochDay()) { Muted(day.format(dayName).replaceFirstChar { it.uppercase() }, Modifier.padding(top = 20.dp, bottom = 4.dp)) }
+            if (day != null) item(key = day.toEpochDay()) {
+                val net = movements.filter { !it.internal && !it.pending && it.currency == "EUR" }.sumOf { it.amountMinor }
+                Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 4.dp)) {
+                    Muted(dayLabel(day, LocalDate.now(state.zone), dayName), Modifier.weight(1f))
+                    if (net != 0L) Muted(formatSigned(net))
+                }
+            }
             items(movements, key = { "m${it.id}" }) { movement ->
                 val on = movement.id in picked
                 val row = @Composable {
                     MovementRow(
                         movement, state, showDate = day == null, selected = on,
-                        onLongClick = { selected = (picked + movement.id).distinct() },
+                        onLongClick = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); selected = (picked + movement.id).distinct() },
                         onClick = { if (picked.isNotEmpty()) selected = if (on) picked - movement.id else picked + movement.id else onOpen(movement.id) },
                     )
                 }
@@ -124,15 +149,17 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
 enum class BulkAction { CATEGORY, ACCOUNT, TAG, DELETE }
 
 @Composable
-private fun SelectionBar(count: Int, onAction: (BulkAction) -> Unit, onClear: () -> Unit) = Column {
+private fun SelectionBar(count: Int, totalMinor: Long, onAction: (BulkAction) -> Unit, onClear: () -> Unit, onAll: () -> Unit, onExport: () -> Unit) = Column {
     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(if (count == 1) "1 elegido" else "$count elegidos", Modifier.weight(1f), fontWeight = FontWeight.Medium)
+        Text((if (count == 1) "1 elegido" else "$count elegidos") + " · ${formatSigned(totalMinor)}", Modifier.weight(1f), fontWeight = FontWeight.Medium)
+        TextButton(onClick = onAll) { Text("Todos") }
         TextButton(onClick = onClear) { Text("Cancelar") }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         TextButton(onClick = { onAction(BulkAction.CATEGORY) }) { Text("Categoría") }
         TextButton(onClick = { onAction(BulkAction.ACCOUNT) }) { Text("Cuenta") }
         TextButton(onClick = { onAction(BulkAction.TAG) }) { Text("Etiqueta") }
+        TextButton(onClick = onExport) { Text("CSV") }
         TextButton(onClick = { onAction(BulkAction.DELETE) }) { Text("Borrar", color = MaterialTheme.colorScheme.error) }
     }
 }
@@ -233,6 +260,7 @@ fun <T> Choices(options: List<T>, selected: T?, label: (T) -> String, icon: (@Co
 fun AmountField(value: String, label: String, onChange: (String) -> Unit) = OutlinedTextField(
     value, onChange, Modifier.fillMaxWidth(), singleLine = true, label = { Text(label) }, suffix = { Text("€") },
     isError = value.isNotBlank() && parseTypedAmount(value) == null,
+    supportingText = { if (value.isNotBlank() && parseTypedAmount(value) == null) Text("Escribe un importe como 12,50, o una cuenta como 12+3,5") },
     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
 )
 
@@ -310,7 +338,10 @@ fun MovementSheet(movement: MovementEntity, state: UiState, act: Act, onClose: (
 
 @Composable
 private fun NoteField(value: String, onChange: (String) -> Unit) =
-    OutlinedTextField(value, { onChange(it.take(MAX_NOTE)) }, Modifier.fillMaxWidth(), label = { Text("Nota") }, maxLines = 3)
+    OutlinedTextField(
+        value, { onChange(it.take(MAX_NOTE)) }, Modifier.fillMaxWidth(), label = { Text("Nota") }, maxLines = 3,
+        supportingText = { if (value.length * 5 >= MAX_NOTE * 4) Text("${value.length}/$MAX_NOTE") },
+    )
 
 /** What a new movement starts with, for instance when it is made from a notice. */
 data class Prefill(val amountMinor: Long? = null, val concept: String = "", val accountId: String? = null, val at: Long? = null)
@@ -332,7 +363,12 @@ fun MovementEditor(movement: MovementEntity?, state: UiState, act: Act, prefill:
         Text(if (movement == null) "Nuevo movimiento" else "Editar movimiento", style = MaterialTheme.typography.titleLarge)
         Choices(listOf(false, true), income, { if (it) "Ingreso" else "Gasto" }) { income = it }
         AmountField(amount, "Importe") { amount = it }
-        OutlinedTextField(concept, { concept = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Concepto") })
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            // Many number keyboards have no operators: these keys write them.
+            listOf("+", "-", "×", "÷").forEach { op -> TextButton(onClick = { if (amount.lastOrNull()?.isDigit() == true) amount += op }) { Text(op) } }
+            if (io.github.danix29.piggybank.core.Calc.isOperation(amount) && minor != null) Muted("= ${formatMoney(minor)}", Modifier.padding(start = 8.dp))
+        }
+        OutlinedTextField(concept, { concept = it.take(MAX_CONCEPT) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Concepto") })
         if (movement == null && concept.trim().length >= 2) {
             // The newest movement of each shop that starts like this, with the category and account it had.
             val options = remember(concept, state.movements) {
@@ -350,24 +386,30 @@ fun MovementEditor(movement: MovementEntity?, state: UiState, act: Act, prefill:
                 is CategoryRef.Custom -> { own = ref.id; category = state.customCategories.find { it.id == ref.id }?.parent ?: category }
             }
         }
+        val valid = minor != null && day != null && concept.isNotBlank()
+        fun save() {
+            // Read now: the action runs later, and "save and add another" empties these fields right after.
+            val signed = if (income) minor!! else -minor!!
+            val text = concept
+            val kind = category
+            val from = account
+            val extra = note
+            val mine = own
+            val date = day!!
+            act {
+                if (movement == null) {
+                    val at = if (date == LocalDate.now()) System.currentTimeMillis() else noonOf(date, state.zone)
+                    addManual(signed, text, kind, from, at, extra, mine)
+                } else {
+                    val at = if (date == movement.date(state.zone)) movement.at else noonOf(date, state.zone)
+                    update(movement.id, signed, text, from, at)
+                }
+            }
+        }
         Row {
-            Button(
-                enabled = minor != null && day != null && concept.isNotBlank(),
-                onClick = {
-                    val signed = if (income) minor!! else -minor!!
-                    act {
-                        if (movement == null) {
-                            val at = if (day == LocalDate.now()) System.currentTimeMillis() else noonOf(day!!, state.zone)
-                            addManual(signed, concept, category, account, at, note, own)
-                        } else {
-                            val at = if (day == movement.date(state.zone)) movement.at else noonOf(day!!, state.zone)
-                            update(movement.id, signed, concept, account, at)
-                        }
-                    }
-                    onSaved()
-                    onClose()
-                },
-            ) { Text("Guardar") }
+            Button(enabled = valid, onClick = { save(); onSaved(); onClose() }) { Text("Guardar") }
+            // Several payments in a row (the receipts of a trip, a day of shopping) keep the date and the account.
+            if (movement == null) TextButton(enabled = valid, onClick = { save(); amount = ""; concept = ""; note = ""; category = Category.OTHER; own = null }) { Text("Guardar y otro") }
             TextButton(onClick = onClose) { Text("Cancelar") }
         }
     }
@@ -425,5 +467,15 @@ fun SwipeableRow(onDelete: () -> Unit, onCategory: () -> Unit, content: @Composa
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = if (toDelete) androidx.compose.ui.Alignment.CenterStart else androidx.compose.ui.Alignment.CenterEnd,
             ) { Muted(if (toDelete) "Borrar" else "Categoría") }
         },
-    ) { androidx.compose.foundation.layout.Box(Modifier.background(MaterialTheme.colorScheme.background)) { content() } }
+    ) {
+        androidx.compose.foundation.layout.Box(
+            Modifier.background(MaterialTheme.colorScheme.background).semantics {
+                // A swipe cannot be made with a screen reader: the same two actions are offered in its menu.
+                customActions = listOf(
+                    androidx.compose.ui.semantics.CustomAccessibilityAction("Borrar") { onDelete(); true },
+                    androidx.compose.ui.semantics.CustomAccessibilityAction("Cambiar categoría") { onCategory(); true },
+                )
+            },
+        ) { content() }
+    }
 }

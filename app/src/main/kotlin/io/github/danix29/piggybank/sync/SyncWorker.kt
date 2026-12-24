@@ -47,7 +47,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "sync failed: ${e.javaClass.simpleName}, attempt $runAttemptCount")
-            if (e is PermanentBridgeException) app.bridge.lastError = e.message
+            if (e is PermanentBridgeException || e.message in TRANSIENT_CAUSES) app.bridge.lastError = e.message
             if (outcomeOf(e, runAttemptCount) == SyncOutcome.RETRY) Result.retry() else Result.failure()
         }
     }
@@ -73,6 +73,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             throw e
         } catch (e: PermanentBridgeException) {
             Log.w(TAG, "script without the new actions: ${e.message}")
+        } catch (e: kotlinx.serialization.SerializationException) {
+            // A reply that is not what this version expects: the movements went through, so the extras wait for the next sync.
+            Log.w(TAG, "extras not understood: ${e.javaClass.simpleName}")
         } catch (e: IOException) {
             Log.w(TAG, "extras postponed: ${e.javaClass.simpleName}")
         }

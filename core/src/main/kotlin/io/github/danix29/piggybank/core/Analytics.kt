@@ -171,3 +171,18 @@ fun areaCost(spends: List<Spend>, area: Area, year: Int): AreaCost {
     }.map { (name, all) -> name to all.sumOf { it.minor } }.sortedByDescending { it.second }
     return AreaCost(inside.sumOf { it.minor }, parts)
 }
+
+/** The largest expenses of a month, the biggest first and the newest first among equals. Refunds are not expenses here. */
+fun biggestSpends(spends: List<Spend>, month: YearMonth, limit: Int = 5): List<Spend> =
+    spends.inMonth(month).filter { it.minor > 0 }.sortedWith(compareByDescending<Spend> { it.minor }.thenByDescending { it.date }).take(limit)
+
+/** What a month looks like day by day, up to [untilDay] (today, for the current month). */
+data class DayFigures(val total: Long, val average: Long, val busiest: Pair<LocalDate, Long>?, val quietDays: Int)
+
+fun dayFigures(spends: List<Spend>, month: YearMonth, untilDay: Int): DayFigures {
+    val days = untilDay.coerceIn(1, month.lengthOfMonth())
+    val perDay = spends.inMonth(month).filter { it.date.dayOfMonth <= days }.groupBy { it.date }.mapValues { (_, day) -> day.sumOf { it.minor } }
+    val total = perDay.values.sum().coerceAtLeast(0)
+    val busiest = perDay.entries.filter { it.value > 0 }.maxWithOrNull(compareBy<Map.Entry<LocalDate, Long>> { it.value }.thenBy { it.key })?.let { it.key to it.value }
+    return DayFigures(total, total / days, busiest, (1..days).count { (perDay[month.atDay(it)] ?: 0) <= 0 })
+}

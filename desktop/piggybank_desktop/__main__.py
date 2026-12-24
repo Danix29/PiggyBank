@@ -1,4 +1,6 @@
-"""Usage: python -m piggybank_desktop sync [--dry-run] | prepare | connect <address> | qr | rotate | header | archive [years] | check"""
+"""Usage: python -m piggybank_desktop [--verbose] sync [--dry-run] | status [--json] | doctor | version | prepare | connect <address> | qr | rotate | header | archive [years] | check
+
+Exit codes: 0 well done, 1 something failed (see desktop.log), 2 wrong usage."""
 
 from __future__ import annotations
 
@@ -11,12 +13,15 @@ from pathlib import Path
 
 import os
 import time
-from datetime import date
+from datetime import date, datetime
 from urllib.parse import quote
 
 from .bridge import Bridge, BridgeError
+from . import __version__
 from .config import HOME, Config
+from .diagnostics import age_text, config_problems, status_data
 from .edits import EditState
+from .lock import AlreadyRunning, SyncLock
 from .notify import should_notify, toast
 from .sync import read_rows, sync
 from .workbook import WorkbookBusy, WorkbookDamaged, peek
@@ -24,12 +29,12 @@ from .workbook import WorkbookBusy, WorkbookDamaged, peek
 log = logging.getLogger("piggybank")
 
 
-def _start_log() -> None:
+def _start_log(verbose: bool = False) -> None:
     HOME.mkdir(exist_ok=True)
     handlers: list[logging.Handler] = [RotatingFileHandler(HOME / "desktop.log", maxBytes=200_000, backupCount=2, encoding="utf-8")]
     if sys.stdout:
         handlers.append(logging.StreamHandler(sys.stdout))
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=handlers)
+    logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=handlers)
 
 
 def run_sync(dry_run: bool = False) -> int:
@@ -37,11 +42,17 @@ def run_sync(dry_run: bool = False) -> int:
     if not config.url:
         log.info("Sin conectar todavía con la hoja de Google.")
         return 0
+    started = time.monotonic()
     try:
-        done = sync(config, Bridge(config.url, config.get_secret()), EditState.load(), dry_run)
+        with SyncLock():
+            done = sync(config, Bridge(config.url, config.get_secret()), EditState.load(), dry_run)
         if not dry_run:
             config.failures = 0
+            config.last_ok = datetime.now().isoformat(timespec="seconds")
             config.save()
+    except AlreadyRunning as reason:
+        log.info("%s", reason)
+        return 0
     except WorkbookBusy as reason:
         log.info("%s", reason)
         return 0
@@ -57,7 +68,33 @@ def run_sync(dry_run: bool = False) -> int:
         log.info("Simulación: %(pending)d cambios por escribir, %(investments)d resumen de inversiones, %(edits_sent)d cambios del Excel no enviados.", done)
     else:
         log.info("Añadidos %(added)d, cambiados %(updated)d, borrados %(removed)d.", done)
+        log.debug("Sincronización terminada en %.1f s.", time.monotonic() - started)
     return 0
+
+
+def status(as_json: bool = False) -> int:
+    """What the tool knows about itself, with nothing of the data: when it last worked and how it is set."""
+    config = Config.load()
+    if as_json:
+        import json
+
+        print(json.dumps(status_data(config), ensure_ascii=False))
+        return 0
+    print(f"Conectado: {'sí' if config.url else 'no'}")
+    print(f"Última sincronización correcta: {age_text(config.last_ok)}" + (f" ({config.last_ok})" if config.last_ok else ""))
+    print(f"Fallos seguidos: {config.failures}")
+    print(f"Libro: {Path(config.workbook).name} · hoja {config.sheet} · desde la fila {config.first_row}")
+    print(f"Columnas guardadas: {'sí' if config.header else 'no (ejecuta header)'}")
+    return 0
+
+
+def doctor() -> int:
+    """Looks for what would make the next sync fail, without running it."""
+    problems = config_problems(Config.load())
+    for problem in problems:
+        print(f"- {problem}")
+    print("Todo en orden." if not problems else f"{len(problems)} cosas por arreglar.")
+    return 1 if problems else 0
 
 
 def prepare() -> int:
@@ -163,11 +200,27 @@ def check() -> int:
     return 0 if same else 1
 
 
+def parse_years(text: str) -> int | None:
+    """Whole years from 1 to 50, or None."""
+    return int(text) if text.isdigit() and 1 <= int(text) <= 50 else None
+
+
 if __name__ == "__main__":
-    _start_log()
     arguments = sys.argv[1:]
+    verbose = "--verbose" in arguments
+    arguments = [a for a in arguments if a != "--verbose"]
+    _start_log(verbose)
     try:
         match arguments:
+            case ["status"]:
+                sys.exit(status())
+            case ["status", "--json"]:
+                sys.exit(status(as_json=True))
+            case ["doctor"]:
+                sys.exit(doctor())
+            case ["version"]:
+                print(__version__)
+                sys.exit(0)
             case ["sync"]:
                 sys.exit(run_sync())
             case ["sync", "--dry-run"]:
@@ -180,8 +233,11 @@ if __name__ == "__main__":
                 sys.exit(header())
             case ["archive"]:
                 sys.exit(archive())
-            case ["archive", years]:
-                sys.exit(archive(int(years)))
+            case ["archive", years] if parse_years(years):
+                sys.exit(archive(parse_years(years)))
+            case ["archive", _]:
+                print("Los años van de 1 a 50. Ejemplo: archive 2")
+                sys.exit(2)
             case ["check"]:
                 sys.exit(check())
             case ["prepare"]:
@@ -189,7 +245,11 @@ if __name__ == "__main__":
             case ["connect", address]:
                 sys.exit(connect(address.strip()))
             case _:
-                sys.exit(__doc__)
+                print(__doc__)
+                sys.exit(2)
+    except FileNotFoundError:
+        print("Todavía no hay configuración. Ejecuta desktop\\install.ps1.")
+        sys.exit(1)
     except Exception as error:  # The log never includes the message: it could quote bank data.
         log.error("Error inesperado: %s", type(error).__name__)
         sys.exit(1)
