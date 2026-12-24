@@ -10,7 +10,7 @@ data class DayTotal(val income: Long, val expense: Long) {
 
 /** Only days with movements are present. */
 fun dailyTotals(lines: List<LedgerLine>, month: YearMonth): Map<LocalDate, DayTotal> =
-    lines.filter { !it.internal && !it.pending && YearMonth.from(it.date) == month }.groupBy { it.date }
+    lines.filter { !it.internal && !it.pending && it.date.isIn(month) }.groupBy { it.date }
         .mapValues { (_, day) -> summarize(day, month).let { DayTotal(it.income, it.expense) } }
 
 data class MonthPoint(val month: YearMonth, val income: Long, val expense: Long) {

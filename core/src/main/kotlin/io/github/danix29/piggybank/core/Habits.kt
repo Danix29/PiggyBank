@@ -19,7 +19,7 @@ fun noSpendStreak(lines: List<LedgerLine>, today: LocalDate): Int {
 
 /** The longest run of days without spending inside [month], up to [untilDay]. */
 fun longestNoSpendRun(lines: List<LedgerLine>, month: YearMonth, untilDay: Int = month.lengthOfMonth()): Int {
-    val spent = lines.filter { it.isSpending() && YearMonth.from(it.date) == month }.mapTo(HashSet()) { it.date.dayOfMonth }
+    val spent = lines.filter { it.isSpending() && it.date.isIn(month) }.mapTo(HashSet()) { it.date.dayOfMonth }
     var best = 0
     var run = 0
     for (d in 1..untilDay.coerceIn(0, month.lengthOfMonth())) if (d in spent) run = 0 else best = maxOf(best, ++run)
@@ -28,7 +28,7 @@ fun longestNoSpendRun(lines: List<LedgerLine>, month: YearMonth, untilDay: Int =
 
 /** Share of the spending of [month] made on Saturday and Sunday, in whole percent. Null without spending. */
 fun weekendSharePercent(lines: List<LedgerLine>, month: YearMonth): Int? {
-    val spending = lines.filter { it.isSpending() && YearMonth.from(it.date) == month }
+    val spending = lines.filter { it.isSpending() && it.date.isIn(month) }
     val total = spending.sumOf { -it.amountMinor }
     if (total <= 0) return null
     val weekend = spending.filter { it.date.dayOfWeek == DayOfWeek.SATURDAY || it.date.dayOfWeek == DayOfWeek.SUNDAY }.sumOf { -it.amountMinor }
@@ -39,7 +39,7 @@ fun weekendSharePercent(lines: List<LedgerLine>, month: YearMonth): Int? {
 data class Tickets(val count: Int, val average: Long, val median: Long)
 
 fun tickets(lines: List<LedgerLine>, month: YearMonth): Tickets? {
-    val amounts = lines.filter { it.isSpending() && YearMonth.from(it.date) == month }.map { -it.amountMinor }.sorted()
+    val amounts = lines.filter { it.isSpending() && it.date.isIn(month) }.map { -it.amountMinor }.sorted()
     if (amounts.isEmpty()) return null
     val mid = amounts.size / 2
     val median = if (amounts.size % 2 == 1) amounts[mid] else (amounts[mid - 1] + amounts[mid]) / 2
@@ -104,7 +104,7 @@ fun daysToPayday(payday: Int, today: LocalDate): Int {
 
 /** How much would have been saved by rounding every payment up to the next [stepMinor] (a euro by default). */
 fun roundUpSavings(lines: List<LedgerLine>, month: YearMonth, stepMinor: Long = 1_00): Long =
-    lines.filter { it.isSpending() && YearMonth.from(it.date) == month }.sumOf { (stepMinor - abs(it.amountMinor) % stepMinor) % stepMinor }
+    lines.filter { it.isSpending() && it.date.isIn(month) }.sumOf { (stepMinor - abs(it.amountMinor) % stepMinor) % stepMinor }
 
 /** [totalMinor] split between [people]; the cents that do not divide go one by one to the first ones. */
 fun splitEvenly(totalMinor: Long, people: Int): List<Long> {
