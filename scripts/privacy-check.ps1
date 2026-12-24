@@ -9,3 +9,4 @@ $secrets = git grep -nIE 'gh[pousr]_[A-Za-z0-9]{30,}|github_pat_|AKIA[0-9A-Z]{16
 $secrets = @($secrets | Where-Object { $_ -notmatch 'ES91 2100 0418 4502 0005 1332' })
 if ($secrets) { throw "Posibles datos privados:`n$($secrets -join "`n")" }
 Write-Output 'Sin datos privados en git.'
+exit 0
