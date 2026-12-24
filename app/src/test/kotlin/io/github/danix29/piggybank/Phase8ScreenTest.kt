@@ -67,6 +67,19 @@ class Phase8ScreenTest {
         assertEquals(0, compose.onAllNodesContaining("= 15,50"))
     }
 
+    @Test fun `the settings search finds sections by their words and says when there is nothing`() {
+        show()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Inicio") > 0 }
+        compose.onNodeWithText("Ajustes").performClick()
+        compose.onNodeWithText("Buscar en ajustes").performTextInput("excel")
+        compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Tema") == 0 }
+        compose.onNodeWithText("Sincronización").assertExists()
+        compose.onNodeWithText("Buscar en ajustes").performTextInput("zzz")
+        compose.waitUntil(5_000) { compose.onAllNodesContaining("Ningún ajuste coincide") > 0 }
+        compose.onNodeWithText("Borrar").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Tema") > 0 }
+    }
+
     @Test fun `the history says today and yesterday and finds a shop without accents`() {
         runBlocking {
             app.database.dao().addMovement(spend("h1", LocalDate.now(), 500, "Café Ejemplo"))
