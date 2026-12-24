@@ -130,7 +130,7 @@ class Batch2CoreTest {
     }
 
     @org.junit.Test fun `calculator refuses what is not an operation`() {
-        for (bad in listOf("", "5/0", "5+", "+5", "5++5", "5+a", "(5+3)", "1+" + "1".repeat(60), "5 5")) org.junit.Assert.assertNull(bad, Calc.evalMinor(bad))
+        for (bad in listOf("", "5/0", "5+", "+5", "5++5", "5+a", "(5+3", "1+" + "1".repeat(60), "5 5")) org.junit.Assert.assertNull(bad, Calc.evalMinor(bad))
         org.junit.Assert.assertFalse(Calc.isOperation("-5"))
         org.junit.Assert.assertFalse(Calc.isOperation("1.234,56"))
         org.junit.Assert.assertTrue(Calc.isOperation("5+5"))

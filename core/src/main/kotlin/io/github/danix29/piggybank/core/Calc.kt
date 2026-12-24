@@ -5,14 +5,16 @@ import java.math.MathContext
 import java.math.RoundingMode
 
 /**
- * What can be typed in an amount field: "12,5+3", "1.234,50-34", "9,99*3" or "30/4". Same decimals as the rest of the app,
- * the usual order of operations, no parentheses. Null when it is not an operation that ends in a number.
+ * What can be typed in an amount field: "12,5+3", "1.234,50-34", "9,99*3", "30/4", "(12+8)*3" or "200-10%". Same decimals as the
+ * rest of the app and the usual order of operations. A percentage after + or - is a share of the left side ("50+10%" is 55); after
+ * a product it is a fraction ("80*25%" is 20). Null when it is not an operation that ends in a number.
  */
 object Calc {
     private const val MAX_LENGTH = 40
-    private val token = Regex("""\s*(?:([0-9][0-9.,]*)|([+\-*/x×÷]))""")
+    private const val MAX_DEPTH = 8
+    private val token = Regex("""\s*(?:([0-9][0-9.,]*)|([+\-*/x×÷()%]))""")
 
-    fun isOperation(text: String): Boolean = text.trim().drop(1).any { it in "+-*/x×÷" } && text.any { it.isDigit() }
+    fun isOperation(text: String): Boolean = text.trim().drop(1).any { it in "+-*/x×÷%)" } && text.any { it.isDigit() }
 
     /** The result in cents, rounded half up. */
     fun evalMinor(text: String): Long? {
@@ -35,15 +37,19 @@ object Calc {
 
     private class Parser(private val tokens: List<Any>) {
         private var at = 0
+        private var depth = 0
+        /** The last term was only a percentage: "10%" in "50+10%". */
+        private var barePercent = false
         val finished get() = at == tokens.size
 
         fun expression(): BigDecimal? {
             var left = term() ?: return null
             while (at < tokens.size) {
                 val op = tokens[at] as? Char ?: return null
-                if (op != '+' && op != '-') return null
+                if (op != '+' && op != '-') break
                 at++
-                val right = term() ?: return null
+                var right = term() ?: return null
+                if (barePercent) right = left * right
                 left = if (op == '+') left + right else left - right
             }
             return left
@@ -51,16 +57,39 @@ object Calc {
 
         private fun term(): BigDecimal? {
             var left = factor() ?: return null
+            var bare = barePercent
             while (at < tokens.size) {
                 val op = tokens[at] as? Char ?: return null
                 if (op !in "*x×/÷") break
+                bare = false
                 at++
                 val right = factor() ?: return null
                 left = if (op in "*x×") left * right else if (right.signum() == 0) return null else left.divide(right, MathContext(20))
             }
+            barePercent = bare
             return left
         }
 
-        private fun factor(): BigDecimal? = (tokens.getOrNull(at) as? BigDecimal)?.also { at++ }
+        private fun factor(): BigDecimal? {
+            barePercent = false
+            return when (val next = tokens.getOrNull(at)) {
+                is BigDecimal -> {
+                    at++
+                    if (tokens.getOrNull(at) == '%') { at++; barePercent = true; next.movePointLeft(2) } else next
+                }
+                '-' -> { at++; factor()?.negate() }
+                '(' -> {
+                    if (++depth > MAX_DEPTH) return null
+                    at++
+                    val inner = expression() ?: return null
+                    if (tokens.getOrNull(at) != ')') return null
+                    at++
+                    depth--
+                    barePercent = false
+                    inner
+                }
+                else -> null
+            }
+        }
     }
 }

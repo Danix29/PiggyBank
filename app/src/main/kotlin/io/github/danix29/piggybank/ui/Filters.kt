@@ -54,7 +54,7 @@ data class Filter(
  * nor an income, so the totals are the same as in the rest of the app.
  */
 fun UiState.filtered(filter: Filter, today: LocalDate): List<MovementEntity> {
-    val words = io.github.danix29.piggybank.core.searchWords(filter.query)
+    val search = io.github.danix29.piggybank.core.parseSearch(filter.query)
     val month = filter.period.back?.let { YearMonth.from(today).minusMonths(it) }
     val matching = movements.filter {
         val income = it.amountMinor > 0 && !it.refund
@@ -69,7 +69,7 @@ fun UiState.filtered(filter: Filter, today: LocalDate): List<MovementEntity> {
             (filter.accountId == null || it.accountId == filter.accountId) && (filter.category == null || it.category == filter.category) &&
             (filter.from == null || !dayOf(it).isBefore(filter.from)) && (filter.to == null || !dayOf(it).isAfter(filter.to)) &&
             (month == null || dayOf(it).let { d -> d.year == month.year && d.monthValue == month.monthValue }) &&
-            (words.isEmpty() || io.github.danix29.piggybank.core.containsAllWords(searchText(it), words))
+            (search.isEmpty || (search.acceptsAmount(abs(it.amountMinor)) && search.accepts(searchText(it))))
     }
     return when (filter.sort) {
         Sort.DATE -> matching

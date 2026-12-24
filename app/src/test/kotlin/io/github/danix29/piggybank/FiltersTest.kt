@@ -187,3 +187,60 @@ class FormatBatch2Test {
         assertEquals("—", io.github.danix29.piggybank.formatChange(Double.POSITIVE_INFINITY))
     }
 }
+
+class SearchSyntaxTest {
+    private val zone = java.time.ZoneId.of("Europe/Madrid")
+    private val today = java.time.LocalDate.of(2026, 12, 15)
+    private fun m(id: Long, concept: String, minor: Long) =
+        MovementEntity(id = id, uid = "$id", amountMinor = minor, concept = concept, kind = Kind.CARD, at = noonOf(today, zone), accountId = "b100", category = Category.FOOD)
+    private val state = UiState(
+        movements = listOf(m(1, "Café solo", -120), m(2, "Café con leche", -180), m(3, "Cena de grupo", -6_500), m(4, "Bar de la esquina", -2_000)),
+        accounts = listOf(AccountEntity("b100", "B100")), zone = zone,
+    )
+    private fun ids(q: String) = state.filtered(Filter(query = q), today).map { it.id }.sorted()
+
+    @Test fun `a minus leaves out words`() = assertEquals(listOf(1L), ids("cafe -leche"))
+    @Test fun `quotes search an exact phrase`() = assertEquals(listOf(4L), ids("\"bar de la\""))
+    @Test fun `greater and smaller than filter by amount in euros`() {
+        assertEquals(listOf(3L), ids(">50"))
+        assertEquals(listOf(1L, 2L), ids("<5"))
+        assertEquals(listOf(4L), ids(">10 <30"))
+        assertEquals(listOf(3L), ids("cena >60"))
+        assertEquals(emptyList<Long>(), ids("cafe >60"))
+    }
+}
+
+class TypedDateWordsTest {
+    private val today = java.time.LocalDate.of(2026, 12, 24) // Thursday
+    private fun d(text: String) = io.github.danix29.piggybank.ui.parseTypedDate(text, today)
+
+    @Test fun `relative words`() {
+        assertEquals(today.minusDays(2), d("anteayer"))
+        assertEquals(today.plusDays(1), d("Mañana"))
+        assertEquals(today.minusDays(3), d("hace 3 días"))
+        assertEquals(today.minusDays(1), d("hace 1 dia"))
+    }
+
+    @Test fun `weekdays are the last one including today`() {
+        assertEquals(today, d("jueves"))
+        assertEquals(today.minusDays(3), d("Lunes"))
+        assertEquals(java.time.LocalDate.of(2026, 12, 20), d("domingo"))
+        assertEquals(today.minusDays(6), d("viernes"))
+        assertEquals(today.minusDays(5), d("sábado"))
+    }
+
+    @Test fun `day and month in words with the year of today by default`() {
+        assertEquals(java.time.LocalDate.of(2026, 12, 15), d("15 dic"))
+        assertEquals(java.time.LocalDate.of(2026, 3, 1), d("1 de marzo"))
+        assertEquals(java.time.LocalDate.of(2025, 9, 7), d("7 septiembre 2025"))
+        assertEquals(java.time.LocalDate.of(2026, 9, 7), d("7 set"))
+        assertEquals(java.time.LocalDate.of(2026, 1, 31), d("31 ene."))
+    }
+
+    @Test fun `impossible or unknown dates are refused`() {
+        assertEquals(null, d("31 feb"))
+        assertEquals(null, d("15 xyz"))
+        assertEquals(null, d("hace mucho"))
+        assertEquals(null, d("32 dic"))
+    }
+}
