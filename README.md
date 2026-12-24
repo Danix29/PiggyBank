@@ -36,7 +36,7 @@ node --test bridge/code.test.mjs
 python -m pytest desktop      # the tests that need Excel are skipped when it is not installed
 ```
 
-More: [what leaves the phone](docs/privacy.md), [sync](docs/sync.md), [FAQ](docs/faq.md), [architecture](docs/architecture.md), [how to contribute](CONTRIBUTING.md), [security](SECURITY.md), [changelog](CHANGELOG.md).
+More: [what leaves the phone](docs/privacy.md), [sync](docs/sync.md), [FAQ](docs/faq.md), [architecture](docs/architecture.md), [how to contribute](CONTRIBUTING.md), [security](SECURITY.md), [changelog](CHANGELOG.md), [performance](docs/performance.md), [testing](docs/testing.md), [releasing](docs/release.md), [troubleshooting](docs/troubleshooting.md), [search syntax](docs/search-syntax.md), [desktop tool](docs/desktop.md), [accessibility](docs/accessibility.md), [roadmap](docs/roadmap.md).
 
 ## Privacy
 

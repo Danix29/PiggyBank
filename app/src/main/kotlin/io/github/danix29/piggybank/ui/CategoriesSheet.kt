@@ -193,7 +193,7 @@ fun AdvancedRuleEditor(state: UiState, act: Act, onClose: () -> Unit) {
 fun ReviewOthersSheet(state: UiState, act: Act, onClose: () -> Unit) {
     var skipped by remember { mutableStateOf(emptySet<Long>()) }
     val pending = remember(state, skipped) {
-        state.movements.filter { it.category == Category.OTHER && it.subcategory == null && !it.categoryByUser && !it.pending && !it.internal && it.amountMinor != 0L && it.id !in skipped }
+        state.uncategorized.filter { it.id !in skipped }
     }
     val current = pending.firstOrNull()
     Sheet(onClose) {

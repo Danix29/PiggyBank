@@ -101,6 +101,10 @@ data class UiState(
         visibleAccounts(accounts, movements.mapNotNullTo(mutableSetOf()) { it.accountId }, listening)
     }
     val reviews: List<MovementEntity> by lazy(LazyThreadSafetyMode.NONE) { movements.filter { it.pending && !it.provisional } }
+    /** What the app could not classify and nobody has: the screen that offers to review them and the review itself agree on it. */
+    val uncategorized: List<MovementEntity> by lazy(LazyThreadSafetyMode.NONE) {
+        movements.filter { it.category == Category.OTHER && it.subcategory == null && !it.categoryByUser && !it.pending && !it.internal && it.amountMinor != 0L }
+    }
     private val byId by lazy(LazyThreadSafetyMode.NONE) { movements.associateBy { it.id } }
     fun movement(id: Long?): MovementEntity? = byId[id]
     private val accountLabels = accounts.associate { it.id to it.label }
