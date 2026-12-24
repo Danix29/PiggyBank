@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.17.0
+
+No database changes: no migration.
+
+- Fixes from the review: a notice that fails no longer blocks the ones behind it; a runaway reading template gives up instead of freezing the listener; a downloaded update that the system cleared is fetched again; an unreadable answer from the sheet no longer fails the whole sync; the weight bar of the workbook is capped.
 
 - Search ignores accents, finds amounts and accepts words in any order; day titles say "Hoy" and "Ayer" with the day's total.
 - Amount fields accept operations (`12,5+3`, `9,99*3`); more currencies; negative amounts in brackets.
