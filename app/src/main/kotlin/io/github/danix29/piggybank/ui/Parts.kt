@@ -144,6 +144,8 @@ fun DetailSheet(detail: Detail, state: UiState, onOpen: (Long) -> Unit, onClose:
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun MovementRow(movement: MovementEntity, state: UiState, showDate: Boolean = false, selected: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val positive = movement.amountMinor > 0 && !movement.internal
+    // Worked out once per row, not once per use: a list can draw dozens of rows while it scrolls.
+    val dateText = if (showDate) state.dayOf(movement).short(LocalDate.now(state.zone)) else null
     Row(
         Modifier.fillMaxWidth().then(if (selected) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier)
             .combinedClickable(onLongClick = onLongClick, onClick = onClick).heightIn(min = 56.dp).padding(vertical = 8.dp)
@@ -151,7 +153,7 @@ fun MovementRow(movement: MovementEntity, state: UiState, showDate: Boolean = fa
                 this.selected = selected
                 contentDescription = listOfNotNull(
                     state.displayName(movement.concept).ifEmpty { "Sin concepto" }, state.categoryName(movement),
-                    if (showDate) movement.date(state.zone).short(LocalDate.now(state.zone)) else null, spokenMoney(movement.amountMinor, movement.currency),
+                    dateText, spokenMoney(movement.amountMinor, movement.currency),
                     if (movement.pending && !movement.provisional) "por revisar" else null,
                 ).joinToString(", ")
             },
@@ -162,7 +164,7 @@ fun MovementRow(movement: MovementEntity, state: UiState, showDate: Boolean = fa
             Text(state.displayName(movement.concept).ifEmpty { "Sin concepto" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val details = listOfNotNull(
                 state.accountLabel(movement.accountId),
-                if (showDate) movement.date(state.zone).short(LocalDate.now(state.zone)) else null,
+                dateText,
                 if (movement.transferId != null) "Traspaso" else state.categoryName(movement),
                 if (movement.provisional) "Retención" else if (movement.pending) "Por revisar" else null,
                 if (movement.excluded) "Fuera de estadísticas" else null,

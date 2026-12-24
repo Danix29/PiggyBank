@@ -70,8 +70,11 @@ fun spokenMoney(minor: Long, currency: String = "EUR"): String {
 fun formatSigned(minor: Long): String = (if (minor > 0) "+" else "") + formatMoney(minor)
 
 /** As many decimals as the units have, up to eight. */
-fun formatUnits(units: Double): String =
-    NumberFormat.getNumberInstance(SPANISH).apply { maximumFractionDigits = 8; isGroupingUsed = false }.format(units)
+fun formatUnits(units: Double): String = unitsFormat.get()!!.format(units)
+
+private val unitsFormat = ThreadLocal.withInitial {
+    NumberFormat.getNumberInstance(SPANISH).apply { maximumFractionDigits = 8; isGroupingUsed = false }
+}
 
 /** What a payment in another currency is about worth in euro cents, until the bank says the exact figure. */
 fun estimateEuroMinor(minor: Long, currency: String, rate: Double): Long? {
