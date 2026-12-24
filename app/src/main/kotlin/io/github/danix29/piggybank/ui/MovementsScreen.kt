@@ -372,14 +372,21 @@ fun MovementEditor(movement: MovementEntity?, state: UiState, act: Act, prefill:
         }
         val valid = minor != null && day != null && concept.isNotBlank()
         fun save() {
+            // Read now: the action runs later, and "save and add another" empties these fields right after.
             val signed = if (income) minor!! else -minor!!
+            val text = concept
+            val kind = category
+            val from = account
+            val extra = note
+            val mine = own
+            val date = day!!
             act {
                 if (movement == null) {
-                    val at = if (day == LocalDate.now()) System.currentTimeMillis() else noonOf(day!!, state.zone)
-                    addManual(signed, concept, category, account, at, note, own)
+                    val at = if (date == LocalDate.now()) System.currentTimeMillis() else noonOf(date, state.zone)
+                    addManual(signed, text, kind, from, at, extra, mine)
                 } else {
-                    val at = if (day == movement.date(state.zone)) movement.at else noonOf(day!!, state.zone)
-                    update(movement.id, signed, concept, account, at)
+                    val at = if (date == movement.date(state.zone)) movement.at else noonOf(date, state.zone)
+                    update(movement.id, signed, text, from, at)
                 }
             }
         }

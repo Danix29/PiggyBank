@@ -59,7 +59,7 @@ val LocalSearch = androidx.compose.runtime.compositionLocalOf { "" }
 @Composable
 fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     // The search of the settings hides the sections that do not match; everywhere else the query is empty.
-    if (!io.github.danix29.piggybank.core.matchesSearch(LocalSearch.current, title)) return
+    if (!io.github.danix29.piggybank.core.matchesSearch(LocalSearch.current, title, io.github.danix29.piggybank.core.SettingsIndex.keywordsOf(title))) return
     Column(Modifier.fillMaxWidth().padding(top = 28.dp)) {
         Text(
             title, Modifier.padding(bottom = 10.dp).semantics { heading() },

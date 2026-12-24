@@ -175,3 +175,13 @@ class HomeFiguresTest {
         org.junit.Assert.assertNull(paceAgainst(0, 5))
     }
 }
+
+class SettingsIndexTest {
+    @org.junit.Test fun `the search finds sections by the words people use`() {
+        org.junit.Assert.assertTrue(SettingsIndex.keywordsOf("Tema").contains("oscuro"))
+        for (query in listOf("excel", "contraseña", "huella", "AMOLED", "fondos", "qr", "pdf")) org.junit.Assert.assertTrue(query, SettingsIndex.matchesAny(query))
+        org.junit.Assert.assertFalse(SettingsIndex.matchesAny("zzzz"))
+        org.junit.Assert.assertTrue(SettingsIndex.matchesAny("   "))
+        for (title in SettingsIndex.titles) org.junit.Assert.assertTrue(title, matchesSearch(title.lowercase(), title, SettingsIndex.keywordsOf(title)))
+    }
+}
