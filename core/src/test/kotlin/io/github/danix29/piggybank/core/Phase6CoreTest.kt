@@ -209,3 +209,15 @@ class MonthFiguresTest {
         org.junit.Assert.assertEquals(31, dayFigures(emptyList(), month, 99).quietDays)
     }
 }
+
+class CsvCurrencyTest {
+    @org.junit.Test fun `amounts in a currency without cents are not divided by one hundred`() {
+        org.junit.Assert.assertEquals("1200", csvAmount(1_200, "JPY"))
+        org.junit.Assert.assertEquals("-1200", csvAmount(-1_200, "JPY"))
+        org.junit.Assert.assertEquals("12,50", csvAmount(1_250))
+        org.junit.Assert.assertEquals("-0,05", csvAmount(-5, "USD"))
+        org.junit.Assert.assertEquals("12,34", csvAmount(1_234, "NOPE"))
+        val csv = csvOf(listOf(ExportRow(java.time.LocalDate.of(2026, 12, 1), "Ramen Ejemplo", "Comida", -1_200, "Efectivo", currency = "JPY")))
+        org.junit.Assert.assertEquals("Fecha;Concepto;Categoría;Importe;Cuenta;Nota;Etiquetas;Moneda\n2026-12-01;Ramen Ejemplo;Comida;-1200;Efectivo;;;JPY\n", csv)
+    }
+}

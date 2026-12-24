@@ -7,7 +7,9 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
@@ -92,6 +94,33 @@ class Phase8ScreenTest {
         compose.onNodeWithText("Los cinco mayores gastos").performScrollTo().assertExists()
         check(compose.onAllNodesWithTextCount("Gasto Grande Ejemplo") > 0)
         compose.onNodeWithText("Días sin gastar").performScrollTo().assertExists()
+    }
+
+    @Test fun `selecting in the history shows the total, selects all and offers the csv`() {
+        runBlocking {
+            app.database.dao().addMovement(spend("s1", LocalDate.now(), 1_000, "Uno Ejemplo"))
+            app.database.dao().addMovement(spend("s2", LocalDate.now(), 250, "Dos Ejemplo"))
+        }
+        show()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Inicio") > 0 }
+        compose.onNodeWithText("Historial").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Uno Ejemplo") > 0 }
+        compose.onNodeWithText("Uno Ejemplo").performTouchInput { longClick() }
+        compose.waitUntil(5_000) { compose.onAllNodesContaining("1 elegido") > 0 }
+        compose.onNodeWithText("Todos").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesContaining("2 elegidos") > 0 }
+        compose.onNodeWithText("2 elegidos · -12,50", substring = true).assertExists()
+        compose.onNodeWithText("CSV").assertExists()
+    }
+
+    @Test fun `the analysis can jump back to this month`() {
+        show()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Inicio") > 0 }
+        compose.onNodeWithText("Análisis").performClick()
+        assertEquals(0, compose.onAllNodesWithTextCount("Ir a este mes"))
+        compose.onNodeWithContentDescription("Mes anterior").performClick()
+        compose.onNodeWithText("Ir a este mes").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Ir a este mes") == 0 }
     }
 
     @Test fun `the history says today and yesterday and finds a shop without accents`() {

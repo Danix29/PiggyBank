@@ -129,7 +129,7 @@ class Phase6Test {
     @Test fun `csv export escapes formulas, quotes and uses decimal commas`() {
         val csv = csvOf(listOf(ExportRow(day, "=SUMA(1;2)", "Comida", -1234, "Cuenta; A", "dijo \"hola\"", setOf("b", "a"))))
         val line = csv.lines()[1]
-        assertEquals("2026-12-01;\"'=SUMA(1;2)\";Comida;-12,34;\"Cuenta; A\";\"dijo \"\"hola\"\"\";a b", line)
+        assertEquals("2026-12-01;\"'=SUMA(1;2)\";Comida;-12,34;\"Cuenta; A\";\"dijo \"\"hola\"\"\";a b;EUR", line)
         assertTrue(csv.startsWith("Fecha;Concepto;"))
     }
 }

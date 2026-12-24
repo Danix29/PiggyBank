@@ -166,6 +166,7 @@ fun MovementRow(movement: MovementEntity, state: UiState, showDate: Boolean = fa
                 if (movement.transferId != null) "Traspaso" else state.categoryName(movement),
                 if (movement.provisional) "Retención" else if (movement.pending) "Por revisar" else null,
                 if (movement.excluded) "Fuera de estadísticas" else null,
+                state.tags[movement.id]?.takeIf { it.isNotEmpty() }?.sorted()?.joinToString(" ") { "#$it" },
                 movement.note.ifEmpty { null },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
