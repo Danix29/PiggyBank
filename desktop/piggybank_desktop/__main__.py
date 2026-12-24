@@ -38,6 +38,7 @@ def run_sync(dry_run: bool = False) -> int:
     if not config.url:
         log.info("Sin conectar todavía con la hoja de Google.")
         return 0
+    started = time.monotonic()
     try:
         with SyncLock():
             done = sync(config, Bridge(config.url, config.get_secret()), EditState.load(), dry_run)
@@ -63,6 +64,7 @@ def run_sync(dry_run: bool = False) -> int:
         log.info("Simulación: %(pending)d cambios por escribir, %(investments)d resumen de inversiones, %(edits_sent)d cambios del Excel no enviados.", done)
     else:
         log.info("Añadidos %(added)d, cambiados %(updated)d, borrados %(removed)d.", done)
+        log.debug("Sincronización terminada en %.1f s.", time.monotonic() - started)
     return 0
 
 

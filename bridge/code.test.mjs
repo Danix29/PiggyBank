@@ -280,5 +280,5 @@ test('old rows move to the archive and the rest stays, as text', () => {
 test('stats counts live rows and their sum', () => {
   const { call } = start();
   call('push', { changes: [change('a', { amountMinor: -1000 }), change('b', { amountMinor: 250 }), change('c', { deleted: true })] });
-  assert.deepEqual(call('stats'), { ok: true, rows: 2, deleted: 1, sumMinor: -750, maxOrder: 3 });
+  assert.deepEqual(call('stats'), { ok: true, rows: 2, deleted: 1, sumMinor: -750, maxOrder: 3, version: 2 });
 });

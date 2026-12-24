@@ -53,7 +53,7 @@ function doPost(e) {
     if (request.action === 'investments') return reply(putInvestments(request.rows, request.at));
     if (request.action === 'pullInvestments') return reply(pullInvestments());
     if (request.action === 'archive') return reply(archive(request.before));
-    if (request.action === 'stats') return reply(stats());
+    if (request.action === 'stats') return reply({ ...stats(), version: VERSION });
     return reply({ ok: false, error: 'unknown action' });
   } catch (error) {
     const known = KNOWN_ERRORS.includes(error.message);
