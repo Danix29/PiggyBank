@@ -80,7 +80,7 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
     val found = remember(state, filter) { state.filtered(filter, LocalDate.now(state.zone)) }
     // Only the first page is grouped and drawn. The next one is added when the end of the list comes into view.
     val shown = remember(found, limit) { found.take(limit) }
-    val days = remember(shown, filter.sort) { if (filter.sort == Sort.DATE) shown.groupBy { it.date(state.zone) }.toList() else listOf(null to shown) }
+    val days = remember(shown, filter.sort) { if (filter.sort == Sort.DATE) shown.groupBy { state.dayOf(it) }.toList() else listOf(null to shown) }
     // What was selected and no longer exists, for instance after a delete, is forgotten.
     val picked = remember(selected, state) { selected.filter { state.movement(it) != null } }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current

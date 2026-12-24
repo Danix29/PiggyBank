@@ -172,23 +172,33 @@ data class MonthSummary(
     val net: Long get() = income - expense
 }
 
-fun summarize(lines: List<LedgerLine>, month: YearMonth): MonthSummary = summarize(lines.filter { YearMonth.from(it.date) == month })
+fun summarize(lines: List<LedgerLine>, month: YearMonth): MonthSummary =
+    summarize(lines) { it.date.year == month.year && it.date.monthValue == month.monthValue }
 
-fun summarizeYear(lines: List<LedgerLine>, year: Int): MonthSummary = summarize(lines.filter { it.date.year == year })
+fun summarizeYear(lines: List<LedgerLine>, year: Int): MonthSummary = summarize(lines) { it.date.year == year }
 
-private fun summarize(lines: List<LedgerLine>): MonthSummary {
-    val counted = lines.filter { !it.internal && !it.pending }
-    val (spending, income) = counted.partition { it.amountMinor < 0 || it.refund }
-    return MonthSummary(
-        income = income.sumOf { it.amountMinor },
-        expense = -spending.sumOf { it.amountMinor },
-        byCategory = spending.groupBy { it.category }.mapValues { (_, l) -> -l.sumOf { it.amountMinor } },
-        byAccount = spending.filter { it.accountId != null }.groupBy { it.accountId!! }
-            .mapValues { (_, l) -> -l.sumOf { it.amountMinor } },
-        incomeByCategory = income.groupBy { it.category }.mapValues { (_, l) -> l.sumOf { it.amountMinor } },
-        incomeByAccount = income.filter { it.accountId != null }.groupBy { it.accountId!! }
-            .mapValues { (_, l) -> l.sumOf { it.amountMinor } },
-    )
+/** One pass and no intermediate lists: this runs for each month shown and on every change of the data. */
+private inline fun summarize(lines: List<LedgerLine>, inPeriod: (LedgerLine) -> Boolean): MonthSummary {
+    var income = 0L
+    var expense = 0L
+    val byCategory = LinkedHashMap<Category, Long>()
+    val byAccount = LinkedHashMap<String, Long>()
+    val incomeByCategory = LinkedHashMap<Category, Long>()
+    val incomeByAccount = LinkedHashMap<String, Long>()
+    for (line in lines) {
+        if (line.internal || line.pending || !inPeriod(line)) continue
+        val amount = line.amountMinor
+        if (amount < 0 || line.refund) {
+            expense -= amount
+            byCategory.merge(line.category, -amount, Long::plus)
+            line.accountId?.let { byAccount.merge(it, -amount, Long::plus) }
+        } else {
+            income += amount
+            incomeByCategory.merge(line.category, amount, Long::plus)
+            line.accountId?.let { incomeByAccount.merge(it, amount, Long::plus) }
+        }
+    }
+    return MonthSummary(income, expense, byCategory, byAccount, incomeByCategory, incomeByAccount)
 }
 
 enum class BudgetLevel { OK, WARNING, EXCEEDED }
