@@ -93,3 +93,20 @@ class CalcExtendedTest {
         assertFalse(Calc.isOperation("12,50"))
     }
 }
+
+class RunawayTemplateTest {
+    @Test fun `a pattern that backtracks without end gives up quickly and reads nothing`() {
+        val template = ReadingTemplate(Source.B100, "^(?<amount>(a+)+)$", income = false)
+        val started = System.nanoTime()
+        val read = Templates.read(template, Notice(Source.B100, "t", "a".repeat(40) + "b", 0))
+        assertNull(read)
+        assertTrue("took ${(System.nanoTime() - started) / 1_000_000} ms", (System.nanoTime() - started) < 2_000_000_000L)
+    }
+
+    @Test fun `a normal pattern still reads its notice`() {
+        val template = Templates.build(Source.B100, "Pago de 12,50 € en Tienda Ejemplo", 8..14, 18..32, income = false)!!
+        val read = Templates.read(template, Notice(Source.B100, "t", "Pago de 7,25 € en Otro Sitio", 5))!!
+        assertEquals(-7_25L, read.amount.minor)
+        assertEquals("Otro Sitio", read.concept)
+    }
+}
