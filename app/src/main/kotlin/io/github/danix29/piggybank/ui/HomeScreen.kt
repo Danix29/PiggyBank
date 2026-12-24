@@ -38,6 +38,10 @@ import io.github.danix29.piggybank.core.Pace
 import io.github.danix29.piggybank.core.Reason
 import io.github.danix29.piggybank.core.Silent
 import io.github.danix29.piggybank.core.dailyAllowance
+import io.github.danix29.piggybank.core.daysToPayday
+import io.github.danix29.piggybank.core.noSpendStreak
+import io.github.danix29.piggybank.core.plural
+import io.github.danix29.piggybank.core.usualPayday
 import io.github.danix29.piggybank.core.dailyTotals
 import io.github.danix29.piggybank.core.dueLabel
 import io.github.danix29.piggybank.core.paceAgainst
@@ -97,6 +101,10 @@ fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> U
                 else -> Unit
             }
             dailyTotals(state.lines, YearMonth.from(now))[now]?.takeIf { it.expense > 0 }?.let { Muted("Hoy has gastado ${formatMoney(it.expense)}") }
+            val streak = remember(state.lines, now) { noSpendStreak(state.lines, now) }
+            if (streak >= 2) Muted("Llevas ${plural(streak, "día", "días")} sin gastar")
+            val payday = remember(state.lines) { usualPayday(state.lines) }
+            payday?.let { daysToPayday(it, now) }?.takeIf { it in 1..10 }?.let { Muted("Cobras habitualmente en ${plural(it, "día", "días")}") }
         }
         ImportCard()
         OnboardingCard(state, act, onSettings)

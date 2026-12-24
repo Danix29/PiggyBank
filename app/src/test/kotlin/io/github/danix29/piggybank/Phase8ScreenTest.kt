@@ -134,6 +134,20 @@ class Phase8ScreenTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Hoy") > 0 }
         compose.onNodeWithText("Ayer").assertExists()
     }
+
+    @Test fun `the analysis shows the habits of the month`() {
+        runBlocking {
+            app.database.dao().addMovement(spend("h1", LocalDate.now(), 2_500, "Compra Uno Ejemplo"))
+            app.database.dao().addMovement(spend("h2", LocalDate.now(), 500, "Compra Dos Ejemplo"))
+        }
+        show()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Inicio") > 0 }
+        compose.onNodeWithText("Análisis").performClick()
+        compose.onNodeWithText("Cómo gastas").performScrollTo().assertExists()
+        compose.onNodeWithText("Compra media").performScrollTo().assertExists()
+        compose.onNodeWithText("Mayor racha del mes").performScrollTo().assertExists()
+        compose.onNodeWithText("Redondeando cada pago al euro").performScrollTo().assertExists()
+    }
 }
 
 private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTextCount(text: String) = onAllNodes(androidx.compose.ui.test.hasText(text)).fetchSemanticsNodes().size
