@@ -124,7 +124,17 @@ class Ledger(
 
     suspend fun processPending() {
         val ids = dao.pendingNotices()
-        ids.forEach { id -> db.withTransaction { process(id) } }
+        // A notice that cannot be processed must not block the ones behind it, nor be tried again on every new notice.
+        ids.forEach { id ->
+            try {
+                db.withTransaction { process(id) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e(io.github.danix29.piggybank.TAG, "notice could not be processed: ${e.javaClass.simpleName}")
+                dao.setNoticeStatus(id, NoticeStatus.UNRECOGNIZED)
+            }
+        }
         hints?.hasPendingNotices = dao.hasPendingNotices()
         if (ids.isNotEmpty()) onChange()
     }

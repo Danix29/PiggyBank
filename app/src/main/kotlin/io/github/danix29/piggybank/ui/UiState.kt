@@ -10,7 +10,9 @@ import io.github.danix29.piggybank.core.Portfolio
 import io.github.danix29.piggybank.core.Shortfall
 import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.core.Suggestion
+import io.github.danix29.piggybank.core.amountSearchText
 import io.github.danix29.piggybank.core.merchantKey
+import io.github.danix29.piggybank.core.searchKey
 import io.github.danix29.piggybank.core.netWorth
 import io.github.danix29.piggybank.core.portfolioOf
 import io.github.danix29.piggybank.core.projectMonthExpense
@@ -78,7 +80,8 @@ data class UiState(
     val owed: List<OwedEntity> = emptyList(),
     val trips: List<TripEntity> = emptyList(),
 ) {
-    val budgetSettings: BudgetSettings = BudgetSettings.of(appSettings)
+    // What a screen does not show is not worked out: the state is rebuilt after every change of any table.
+    val budgetSettings: BudgetSettings by lazy(LazyThreadSafetyMode.NONE) { BudgetSettings.of(appSettings) }
     private val customById = customCategories.associateBy { it.id }
 
     /** What a movement is called: its own category, or the built-in one. */
@@ -89,12 +92,20 @@ data class UiState(
     fun displayName(concept: String): String = shopNames[merchantKey(concept)] ?: concept
 
     /** The tags in use, the most used first. */
-    val allTags: List<String> = tags.values.flatten().groupingBy { it }.eachCount().entries.sortedWith(compareBy({ -it.value }, { it.key })).map { it.key }
+    val allTags: List<String> by lazy(LazyThreadSafetyMode.NONE) {
+        tags.values.flatten().groupingBy { it }.eachCount().entries.sortedWith(compareBy({ -it.value }, { it.key })).map { it.key }
+    }
 
     /** The ones worth showing. [accounts] keeps them all, because a hidden account still owns its name. */
-    val shownAccounts: List<AccountEntity> = visibleAccounts(accounts, movements.mapNotNullTo(mutableSetOf()) { it.accountId }, listening)
-    val reviews: List<MovementEntity> = movements.filter { it.pending && !it.provisional }
-    private val byId = movements.associateBy { it.id }
+    val shownAccounts: List<AccountEntity> by lazy(LazyThreadSafetyMode.NONE) {
+        visibleAccounts(accounts, movements.mapNotNullTo(mutableSetOf()) { it.accountId }, listening)
+    }
+    val reviews: List<MovementEntity> by lazy(LazyThreadSafetyMode.NONE) { movements.filter { it.pending && !it.provisional } }
+    /** What the app could not classify and nobody has: the screen that offers to review them and the review itself agree on it. */
+    val uncategorized: List<MovementEntity> by lazy(LazyThreadSafetyMode.NONE) {
+        movements.filter { it.category == Category.OTHER && it.subcategory == null && !it.categoryByUser && !it.pending && !it.internal && it.amountMinor != 0L }
+    }
+    private val byId by lazy(LazyThreadSafetyMode.NONE) { movements.associateBy { it.id } }
     fun movement(id: Long?): MovementEntity? = byId[id]
     private val accountLabels = accounts.associate { it.id to it.label }
     fun accountLabel(id: String?): String? = accountLabels[id]
@@ -106,21 +117,44 @@ data class UiState(
             if (parts == null) listOf(m.line(zone)) else parts.map { m.line(zone).copy(amountMinor = it.amountMinor, category = it.category) }
         }
     }
-    fun summary(month: YearMonth): MonthSummary = summarize(lines, month)
+    private val summaries = HashMap<YearMonth, MonthSummary>()
+    /** The same month is asked by several blocks of a screen: it is summed once per state. */
+    fun summary(month: YearMonth): MonthSummary = summaries.getOrPut(month) { summarize(lines, month) }
 
-    val portfolio: Portfolio = portfolioOf(assets.map { it.holding })
-    val netWorth: Long = netWorth(balances, portfolio)
+    /** Day of each movement, worked out once: converting the instant is the costliest part of filtering. */
+    private val days by lazy(LazyThreadSafetyMode.NONE) { HashMap<Long, LocalDate>(movements.size * 2).also { map -> movements.forEach { map[it.id] = it.date(zone) } } }
+    fun dayOf(m: MovementEntity): LocalDate = days[m.id] ?: m.date(zone)
+
+    /** Everything a search can match in a movement, already folded, so each keystroke only looks for words. */
+    private val haystacks by lazy(LazyThreadSafetyMode.NONE) {
+        HashMap<Long, String>(movements.size * 2).also { map ->
+            movements.forEach {
+                map[it.id] = searchKey(
+                    listOf(
+                        it.concept, displayName(it.concept), it.note, it.category.label, categoryName(it), accountLabel(it.accountId).orEmpty(),
+                        tags[it.id].orEmpty().joinToString(" "), amountSearchText(it.amountMinor),
+                    ).joinToString(" "),
+                )
+            }
+        }
+    }
+    fun searchText(m: MovementEntity): String = haystacks[m.id] ?: ""
+
+    val portfolio: Portfolio by lazy(LazyThreadSafetyMode.NONE) { portfolioOf(assets.map { it.holding }) }
+    val netWorth: Long by lazy(LazyThreadSafetyMode.NONE) { netWorth(balances, portfolio) }
 
     /** The funds of one account are a single portfolio for the user. Largest first. */
-    val portfolios: List<AssetGroup> = assets.groupBy { it.accountId ?: "asset ${it.id}" }.map { (key, all) ->
+    val portfolios: List<AssetGroup> by lazy(LazyThreadSafetyMode.NONE) { assets.groupBy { it.accountId ?: "asset ${it.id}" }.map { (key, all) ->
         val sorted = all.sortedByDescending { it.holding.currentValueMinor }
         AssetGroup(key, if (all.size == 1) all.single().name else accountLabel(key) ?: bankOf(key).label, sorted, portfolioOf(all.map { it.holding }))
-    }.sortedByDescending { it.total.valueMinor }
+    }.sortedByDescending { it.total.valueMinor } }
 
     /** Contributions that still belong to no investment, together by shop and account. */
-    val unassigned: List<Contributions> = movements
-        .filter { it.category == Category.INVESTMENT && it.assetId == null && !it.pending && it.transferId == null }
-        .groupBy { it.accountId to merchantKey(it.concept) }.values.map { all -> Contributions(all.first().concept, all.first().accountId, all) }
+    val unassigned: List<Contributions> by lazy(LazyThreadSafetyMode.NONE) {
+        movements
+            .filter { it.category == Category.INVESTMENT && it.assetId == null && !it.pending && it.transferId == null }
+            .groupBy { it.accountId to merchantKey(it.concept) }.values.map { all -> Contributions(all.first().concept, all.first().accountId, all) }
+    }
 
     /** The recurring payments already made are not part of the pace: they will not happen again this month. */
     fun forecast(today: LocalDate): Forecast {
@@ -133,7 +167,7 @@ data class UiState(
 
     /** Same movements that [summary] counts on each side: a refund belongs to the expenses. */
     fun flow(month: YearMonth, income: Boolean): List<MovementEntity> = movements.filter {
-        !it.pending && !it.internal && YearMonth.from(it.date(zone)) == month && income == (it.amountMinor > 0 && !it.refund)
+        !it.pending && !it.internal && dayOf(it).let { d -> d.year == month.year && d.monthValue == month.monthValue } && income == (it.amountMinor > 0 && !it.refund)
     }
 
     /** Where the money went or came from, largest first. */

@@ -353,6 +353,8 @@ node --test bridge/code.test.mjs
 python -m pytest desktop
 ```
 
+Más documentación (rendimiento, pruebas, publicación, sintaxis de búsqueda, herramienta de escritorio…): [docs/](docs/README.md).
+
 En Windows, para firmar y publicar versiones propias:
 
 ```powershell

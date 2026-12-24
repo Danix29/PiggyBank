@@ -8,7 +8,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings as SystemSettings
-import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -58,6 +57,7 @@ import io.github.danix29.piggybank.capture.NoticeListener
 import io.github.danix29.piggybank.core.AmountParser
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.HomeLayout
+import io.github.danix29.piggybank.core.SettingsIndex
 import io.github.danix29.piggybank.core.Source
 import io.github.danix29.piggybank.core.Templates
 import io.github.danix29.piggybank.data.AccountEntity
@@ -149,7 +149,11 @@ fun SettingsScreen(state: UiState, preferences: Preferences, act: Act, import: S
     var query by rememberSaveable { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 8.dp)) {
     androidx.compose.runtime.CompositionLocalProvider(LocalSearch provides query) {
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text("Buscar en ajustes") })
+        OutlinedTextField(
+            query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text("Buscar en ajustes") },
+            trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("Borrar") } },
+        )
+        if (!SettingsIndex.matchesAny(query)) Muted("Ningún ajuste coincide con «${query.trim()}».", Modifier.padding(top = 16.dp))
         Section("Pantalla de inicio") {
             val layout = HomeLayout.of(state.appSettings["home.order"], state.appSettings["home.hidden"])
             Muted("Oculta o cambia de sitio los bloques de Inicio.")
@@ -345,7 +349,7 @@ private fun SyncSection() {
             return@Section
         }
         error?.let { Text(explainBridgeError(it), color = LocalMoneyColors.current.warning, modifier = Modifier.padding(bottom = 8.dp)) }
-        val last = DateUtils.getRelativeTimeSpanString(app.bridge.lastSuccess).toString().lowercase()
+        val last = io.github.danix29.piggybank.core.ago(app.bridge.lastSuccess, System.currentTimeMillis())
         Muted(if (waiting == 0) "Todo enviado a tu hoja de Google." else "$waiting pendientes. Último envío: $last.", Modifier.padding(bottom = 10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SecondaryButton("Sincronizar ahora", enabled = waiting > 0) { SyncWorker.request(context, now = true) }

@@ -195,7 +195,36 @@ test('a compressed list is accepted and checked like a plain one', () => {
   assert.equal(call('pull', { since: 0 }).changes.length, 2);
 });
 
+test('an oversized compressed body is refused before unpacking', () => {
+  const { post, rows } = start();
+  assert.equal(post({ secret: SECRET, action: 'push', gz: 'A'.repeat(250_001) }).error, 'bad request');
+  assert.equal(rows().length, 0);
+});
+
+test('ping tells the version of the script', () => {
+  const { call } = start();
+  assert.deepEqual(call('ping'), { ok: true, version: 2 });
+});
+
+test('control characters are replaced, tabs and line breaks stay', () => {
+  const { call, rows } = start();
+  call('push', { changes: [change('a', { concept: 'Ti\u0000e\u0007nda', note: 'línea 1\nlínea\t2\u007f' })] });
+  assert.equal(rows()[1][4], 'Ti e nda');
+  assert.equal(rows()[1][11], 'línea 1\nlínea\t2 ');
+});
+
 const edit = (uid, rest = {}) => ({ uid, editedAt: 10, ...rest });
+
+test('after an edit from the workbook a formula-like shop and the date stay text', () => {
+  const { call, rows, written } = start();
+  call('push', { changes: [change('a', { concept: '=SUM(1,1)', account: '+cuenta' })] });
+  const before = written.length;
+  assert.equal(call('edits', { edits: [edit('a', { category: '@Otra', note: '=1+1' })] }).applied, 1);
+  const rewritten = written.slice(before);
+  for (const value of ['2026-12-13', '=SUM(1,1)', '@Otra', '+cuenta', '=1+1']) assert.ok(rewritten.includes(`'${value}`), value);
+  assert.ok(!rewritten.some((value) => typeof value === 'string' && value.startsWith("''")), 'no doubled apostrophe');
+  assert.deepEqual([rows()[1][3], rows()[1][4], rows()[1][5], rows()[1][12]], ['2026-12-13', '=SUM(1,1)', '@Otra', '=1+1']);
+});
 
 test('an edit from the workbook changes the category and keeps its own note apart from the phone note', () => {
   const { call, rows } = start();
@@ -251,5 +280,5 @@ test('old rows move to the archive and the rest stays, as text', () => {
 test('stats counts live rows and their sum', () => {
   const { call } = start();
   call('push', { changes: [change('a', { amountMinor: -1000 }), change('b', { amountMinor: 250 }), change('c', { deleted: true })] });
-  assert.deepEqual(call('stats'), { ok: true, rows: 2, deleted: 1, sumMinor: -750, maxOrder: 3 });
+  assert.deepEqual(call('stats'), { ok: true, rows: 2, deleted: 1, sumMinor: -750, maxOrder: 3, version: 2 });
 });

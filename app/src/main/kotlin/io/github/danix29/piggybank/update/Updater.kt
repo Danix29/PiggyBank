@@ -62,7 +62,8 @@ class Updater(private val context: Context, private val scope: CoroutineScope, p
         scope.launch {
             if (!mutex.tryLock()) return@launch
             try {
-                if (mutable.value !is UpdateState.Ready) download()
+                // The system may have cleared the cache since the download: a package that is gone has to be fetched again.
+                if (mutable.value !is UpdateState.Ready || !apk.isFile) download()
                 val ready = mutable.value as? UpdateState.Ready
                 if (installNow && ready != null) install(ready.versionName)
             } catch (e: Exception) {

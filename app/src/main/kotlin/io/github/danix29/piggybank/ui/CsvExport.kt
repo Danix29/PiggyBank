@@ -16,7 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 fun UiState.exportRows(movements: List<MovementEntity>): List<ExportRow> = movements.filter { !it.provisional }.map {
-    ExportRow(it.date(zone), displayName(it.concept), categoryName(it), it.amountMinor, accountLabel(it.accountId).orEmpty(), it.note, tags[it.id].orEmpty())
+    ExportRow(it.date(zone), displayName(it.concept), categoryName(it), it.amountMinor, accountLabel(it.accountId).orEmpty(), it.note, tags[it.id].orEmpty(), it.currency)
 }
 
 /**
