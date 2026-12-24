@@ -49,8 +49,8 @@ import java.time.format.TextStyle
 /** Every expense the analysis sees, split payments counted in each of their categories. Same rules as [UiState.lines]. */
 fun UiState.spendList(): List<Spend> = movements.filter { !it.pending && !it.internal && (it.amountMinor < 0 || it.refund) }.flatMap { m ->
     val base = Spend(
-        m.id, m.date(zone), -m.amountMinor, m.category, displayName(m.concept), io.github.danix29.piggybank.core.merchantKey(m.concept), m.accountId,
-        fixed = m.recurringId != null, subcategory = m.subcategory?.let { id -> customCategories.find { it.id == id }?.name }, tags = tags[m.id].orEmpty(),
+        m.id, dayOf(m), -m.amountMinor, m.category, displayName(m.concept), merchantKeyOf(m), m.accountId,
+        fixed = m.recurringId != null, subcategory = customName(m.subcategory), tags = tags[m.id].orEmpty(),
     )
     splits[m.id]?.map { base.copy(minor = -it.amountMinor, category = it.category) } ?: listOf(base)
 }
@@ -127,7 +127,8 @@ fun AnalysisExtras(state: UiState, month: YearMonth, accounts: Set<String>, line
             Muted("${split.fixedPercent} % del mes ya estaba comprometido.")
         }
         Text("Ahorro mes a mes", Modifier.padding(top = 12.dp), fontWeight = FontWeight.Medium)
-        savingsRate(monthlySeries(lines, month, 6)).forEach { p ->
+        val savings = remember(lines, month) { savingsRate(monthlySeries(lines, month, 6)) }
+        savings.forEach { p ->
             Line(p.month.title(), p.percent?.let { "$it % de lo que ingresas" } ?: "Sin ingresos este mes", formatSigned(p.saved))
         }
         Text("Gasto por día de la semana", Modifier.padding(top = 12.dp), fontWeight = FontWeight.Medium)

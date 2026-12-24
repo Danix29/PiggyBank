@@ -100,7 +100,7 @@ fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> U
                 Pace.CLOSE -> Muted("A este ritmo acabarás el mes en ${formatMoney(projected)}, justo al límite")
                 else -> Unit
             }
-            dailyTotals(state.lines, YearMonth.from(now))[now]?.takeIf { it.expense > 0 }?.let { Muted("Hoy has gastado ${formatMoney(it.expense)}") }
+            remember(state.lines, now) { dailyTotals(state.lines, YearMonth.from(now))[now] }?.takeIf { it.expense > 0 }?.let { Muted("Hoy has gastado ${formatMoney(it.expense)}") }
             val streak = remember(state.lines, now) { noSpendStreak(state.lines, now) }
             if (streak >= 2) Muted("Llevas ${plural(streak, "día", "días")} sin gastar")
             val payday = remember(state.lines) { usualPayday(state.lines) }

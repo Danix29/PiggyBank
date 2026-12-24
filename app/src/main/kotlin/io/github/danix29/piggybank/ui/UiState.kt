@@ -82,7 +82,8 @@ data class UiState(
 ) {
     // What a screen does not show is not worked out: the state is rebuilt after every change of any table.
     val budgetSettings: BudgetSettings by lazy(LazyThreadSafetyMode.NONE) { BudgetSettings.of(appSettings) }
-    private val customById = customCategories.associateBy { it.id }
+    private val customById by lazy(LazyThreadSafetyMode.NONE) { customCategories.associateBy { it.id } }
+    fun customName(id: Long?): String? = id?.let { customById[it]?.name }
 
     /** What a movement is called: its own category, or the built-in one. */
     fun categoryName(m: MovementEntity): String = m.subcategory?.let { customById[it]?.name } ?: m.category.label
@@ -113,8 +114,9 @@ data class UiState(
     val lines: List<LedgerLine> by lazy(LazyThreadSafetyMode.NONE) {
         movements.flatMap { m ->
             val parts = splits[m.id]
+            val line = LedgerLine(m.amountMinor, m.category, m.accountId, dayOf(m), m.internal, m.pending, m.refund)
             // A split payment counts in each of its categories.
-            if (parts == null) listOf(m.line(zone)) else parts.map { m.line(zone).copy(amountMinor = it.amountMinor, category = it.category) }
+            if (parts == null) listOf(line) else parts.map { line.copy(amountMinor = it.amountMinor, category = it.category) }
         }
     }
     private val summaries = HashMap<YearMonth, MonthSummary>()
@@ -140,6 +142,25 @@ data class UiState(
     }
     fun searchText(m: MovementEntity): String = haystacks[m.id] ?: ""
 
+    /** The key of a shop is made with regular expressions: it is worked out once per movement and state, not once per screen that groups. */
+    private val merchantKeys by lazy(LazyThreadSafetyMode.NONE) { HashMap<Long, String>(movements.size * 2).also { map -> movements.forEach { map[it.id] = merchantKey(it.concept) } } }
+    fun merchantKeyOf(m: MovementEntity): String = merchantKeys[m.id] ?: merchantKey(m.concept)
+
+    /** Movements by day and by month, in the order of [movements]. */
+    private val byDay by lazy(LazyThreadSafetyMode.NONE) { movements.groupBy { dayOf(it) } }
+    private val byMonth by lazy(LazyThreadSafetyMode.NONE) { movements.groupBy { YearMonth.from(dayOf(it)) } }
+    fun movementsOn(day: LocalDate): List<MovementEntity> = byDay[day].orEmpty()
+    fun movementsIn(month: YearMonth): List<MovementEntity> = byMonth[month].orEmpty()
+
+    /** The charges of each recurring payment, how many movements each own category has and what each tag has spent. */
+    val chargesOf: Map<Long, List<MovementEntity>> by lazy(LazyThreadSafetyMode.NONE) { movements.filter { it.recurringId != null }.groupBy { it.recurringId!! } }
+    val usesOfCustom: Map<Long, Int> by lazy(LazyThreadSafetyMode.NONE) { movements.mapNotNull { it.subcategory }.groupingBy { it }.eachCount() }
+    val spentByTag: Map<String, Long> by lazy(LazyThreadSafetyMode.NONE) {
+        HashMap<String, Long>().also { totals ->
+            movements.forEach { m -> if (m.amountMinor < 0 && !m.internal && !m.pending) tags[m.id]?.forEach { totals.merge(it, -m.amountMinor, Long::plus) } }
+        }
+    }
+
     val portfolio: Portfolio by lazy(LazyThreadSafetyMode.NONE) { portfolioOf(assets.map { it.holding }) }
     val netWorth: Long by lazy(LazyThreadSafetyMode.NONE) { netWorth(balances, portfolio) }
 
@@ -153,7 +174,7 @@ data class UiState(
     val unassigned: List<Contributions> by lazy(LazyThreadSafetyMode.NONE) {
         movements
             .filter { it.category == Category.INVESTMENT && it.assetId == null && !it.pending && it.transferId == null }
-            .groupBy { it.accountId to merchantKey(it.concept) }.values.map { all -> Contributions(all.first().concept, all.first().accountId, all) }
+            .groupBy { it.accountId to merchantKeyOf(it) }.values.map { all -> Contributions(all.first().concept, all.first().accountId, all) }
     }
 
     /** The recurring payments already made are not part of the pace: they will not happen again this month. */
@@ -166,13 +187,13 @@ data class UiState(
     }
 
     /** Same movements that [summary] counts on each side: a refund belongs to the expenses. */
-    fun flow(month: YearMonth, income: Boolean): List<MovementEntity> = movements.filter {
-        !it.pending && !it.internal && dayOf(it).let { d -> d.year == month.year && d.monthValue == month.monthValue } && income == (it.amountMinor > 0 && !it.refund)
+    fun flow(month: YearMonth, income: Boolean): List<MovementEntity> = movementsIn(month).filter {
+        !it.pending && !it.internal && income == (it.amountMinor > 0 && !it.refund)
     }
 
     /** Where the money went or came from, largest first. */
     fun origins(month: YearMonth, income: Boolean, accounts: Set<String> = emptySet()): List<Origin> =
-        flow(month, income).filter { accounts.isEmpty() || it.accountId in accounts }.groupBy { merchantKey(it.concept) }.map { (key, all) ->
+        flow(month, income).filter { accounts.isEmpty() || it.accountId in accounts }.groupBy { merchantKeyOf(it) }.map { (key, all) ->
             Origin(if (key.isEmpty()) "Sin nombre" else all.first().concept, all.sumOf { if (income) it.amountMinor else -it.amountMinor }, all)
         }.sortedByDescending { it.total }
 }

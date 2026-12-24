@@ -199,7 +199,7 @@ private fun MonthCalendar(month: YearMonth, totals: Map<LocalDate, DayTotal>, st
         if (total != null) {
             Muted("Ingresos ${formatMoney(total.income)} · Gastos ${formatMoney(total.expense)} · Neto ${formatSigned(total.net)}")
         }
-        val movements = state.movements.filter { it.date(state.zone) == day }
+        val movements = state.movementsOn(day)
         if (movements.isEmpty()) Muted("Sin movimientos.")
         movements.forEach { MovementRow(it, state, onClick = { onOpen(it.id) }) }
     }
