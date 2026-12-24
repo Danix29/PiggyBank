@@ -80,6 +80,20 @@ class Phase8ScreenTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Tema") > 0 }
     }
 
+    @Test fun `the analysis lists the biggest expenses of the month`() {
+        runBlocking {
+            app.database.dao().addMovement(spend("g1", LocalDate.now(), 2_500, "Gasto Grande Ejemplo"))
+            app.database.dao().addMovement(spend("g2", LocalDate.now(), 300, "Gasto Pequeño Ejemplo"))
+        }
+        show()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Inicio") > 0 }
+        compose.onNodeWithText("Análisis").performClick()
+        compose.onNodeWithText("El mes en cifras").performScrollTo().assertExists()
+        compose.onNodeWithText("Los cinco mayores gastos").performScrollTo().assertExists()
+        check(compose.onAllNodesWithTextCount("Gasto Grande Ejemplo") > 0)
+        compose.onNodeWithText("Días sin gastar").performScrollTo().assertExists()
+    }
+
     @Test fun `the history says today and yesterday and finds a shop without accents`() {
         runBlocking {
             app.database.dao().addMovement(spend("h1", LocalDate.now(), 500, "Café Ejemplo"))

@@ -31,6 +31,8 @@ import io.github.danix29.piggybank.core.fixedVariable
 import io.github.danix29.piggybank.core.inMonth
 import io.github.danix29.piggybank.core.inYear
 import io.github.danix29.piggybank.core.monthlySeries
+import io.github.danix29.piggybank.core.biggestSpends
+import io.github.danix29.piggybank.core.dayFigures
 import io.github.danix29.piggybank.core.outliers
 import io.github.danix29.piggybank.core.savingsRate
 import io.github.danix29.piggybank.core.spendingByWeekday
@@ -64,6 +66,19 @@ fun AnalysisExtras(state: UiState, month: YearMonth, accounts: Set<String>, line
     var trendOf by remember { mutableStateOf<Category?>(null) }
     var merchant by remember { mutableStateOf<MerchantCard?>(null) }
     var listed by remember { mutableStateOf<List<Spend>?>(null) }
+
+    Section("El mes en cifras") {
+        val until = if (month == YearMonth.now()) LocalDate.now().dayOfMonth else month.lengthOfMonth()
+        val figures = remember(all, month, until) { dayFigures(all, month, until) }
+        val biggest = remember(all, month) { biggestSpends(all, month) }
+        if (biggest.isEmpty()) Muted("Sin gastos este mes.") else {
+            Line("Gasto medio al día", null, formatMoney(figures.average))
+            figures.busiest?.let { (day, total) -> Line("Día de más gasto", day.short(), formatMoney(total)) }
+            Line("Días sin gastar", if (figures.quietDays == 1) "1 día" else "${figures.quietDays} días", null)
+            Muted("Los cinco mayores gastos", Modifier.padding(top = 8.dp))
+            biggest.forEach { Line(it.name, it.date.short(), formatMoney(it.minor), onClick = { onOpen(it.id) }) }
+        }
+    }
 
     Section("Gastos atípicos") {
         if (extraordinary.isEmpty()) Muted("Nada fuera de lo normal: hace falta historial en cada categoría para detectarlo.")
