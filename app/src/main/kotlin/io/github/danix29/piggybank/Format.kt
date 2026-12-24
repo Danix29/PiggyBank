@@ -34,8 +34,13 @@ object Discreet {
     const val MASK = "•••• €"
 }
 
-fun formatMoney(minor: Long, currency: String = "EUR"): String {
-    if (Discreet.on) return Discreet.MASK
+fun formatMoney(minor: Long, currency: String = "EUR"): String = if (Discreet.on) Discreet.MASK else formatMoneyPlain(minor, currency)
+
+/**
+ * The amount whatever the discreet mode says. For a text the user asked to carry amounts, like the alerts: that choice has its
+ * own switch ("alerts without amounts"), and masking them here would send a notification that says nothing.
+ */
+fun formatMoneyPlain(minor: Long, currency: String = "EUR"): String {
     val money = moneyFormat(currency) ?: return "$minor $currency"
     return money.format.format(minor.toBigDecimal().movePointLeft(money.decimals))
 }

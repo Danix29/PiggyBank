@@ -129,10 +129,14 @@ fun checkStatus(code: Int) {
     throw if (temporary) IOException("status $code") else PermanentBridgeException("status $code")
 }
 
+/** Causes of the script that are worth telling when the retries run out. */
+val TRANSIENT_CAUSES = setOf("busy", "internal error")
+
 fun checkReply(text: String) {
     val reply = runCatching { replyJson.decodeFromString<Reply>(text) }.getOrNull() ?: throw IOException("unexpected reply")
     if (reply.ok) return
-    throw if (reply.error in permanentErrors) PermanentBridgeException(reply.error.orEmpty()) else IOException("refused")
+    // "busy" and "internal error" will probably pass: they are retried, and kept as the cause to show if it does not.
+    throw if (reply.error in permanentErrors) PermanentBridgeException(reply.error.orEmpty()) else IOException(reply.error?.takeIf { it in TRANSIENT_CAUSES } ?: "refused")
 }
 
 /** What went wrong, in words a person can act on. The message only holds the cause the sheet or Google gave, never data. */
@@ -141,6 +145,8 @@ fun explainBridgeError(message: String?): String = when {
     message == "denied" -> "La clave no coincide con la de tu hoja. Conéctala de nuevo: en el PC, «qr» y escanéalo aquí."
     message in setOf("bad request", "bad change", "bad changes", "unknown action", "bad edits", "bad rows", "bad date") ->
         "Tu hoja tiene una versión antigua del script. Pega el Code.gs nuevo y publica una versión nueva."
+    message == "busy" -> "La hoja estaba ocupada con otra operación. Se reintentará sola."
+    message == "internal error" -> "El script de Google ha fallado por dentro. Mira sus «Ejecuciones» en Apps Script; se reintentará con el próximo cambio."
     message == "post only" -> "La dirección no es la del script, o no está publicado para recibir datos."
     message == "redirect" -> "La dirección contesta desde un sitio que no es de Google. No se envía nada."
     message.startsWith("status 404") || message.startsWith("status 410") -> "La hoja o el script ya no existe en esa dirección."

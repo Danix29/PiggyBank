@@ -47,7 +47,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "sync failed: ${e.javaClass.simpleName}, attempt $runAttemptCount")
-            if (e is PermanentBridgeException) app.bridge.lastError = e.message
+            if (e is PermanentBridgeException || e.message in TRANSIENT_CAUSES) app.bridge.lastError = e.message
             if (outcomeOf(e, runAttemptCount) == SyncOutcome.RETRY) Result.retry() else Result.failure()
         }
     }

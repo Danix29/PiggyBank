@@ -34,6 +34,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -464,5 +466,15 @@ fun SwipeableRow(onDelete: () -> Unit, onCategory: () -> Unit, content: @Composa
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = if (toDelete) androidx.compose.ui.Alignment.CenterStart else androidx.compose.ui.Alignment.CenterEnd,
             ) { Muted(if (toDelete) "Borrar" else "Categoría") }
         },
-    ) { androidx.compose.foundation.layout.Box(Modifier.background(MaterialTheme.colorScheme.background)) { content() } }
+    ) {
+        androidx.compose.foundation.layout.Box(
+            Modifier.background(MaterialTheme.colorScheme.background).semantics {
+                // A swipe cannot be made with a screen reader: the same two actions are offered in its menu.
+                customActions = listOf(
+                    androidx.compose.ui.semantics.CustomAccessibilityAction("Borrar") { onDelete(); true },
+                    androidx.compose.ui.semantics.CustomAccessibilityAction("Cambiar categoría") { onCategory(); true },
+                )
+            },
+        ) { content() }
+    }
 }
