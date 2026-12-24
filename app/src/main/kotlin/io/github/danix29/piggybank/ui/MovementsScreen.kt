@@ -82,7 +82,11 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
     LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 96.dp)) {
         item {
             if (picked.isNotEmpty()) SelectionBar(picked.size, { action = it }, { selected = emptyList() }) else {
-                OutlinedTextField(filter.query, { filter = filter.copy(query = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Buscar") })
+                OutlinedTextField(
+                    filter.query, { filter = filter.copy(query = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Buscar") },
+                    keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                    trailingIcon = { if (filter.query.isNotEmpty()) TextButton(onClick = { filter = filter.copy(query = "") }) { Text("Borrar") } },
+                )
                 FilterRow(filter, state, onMore = { more = true }) { filter = it }
                 Row {
                     TextButton(onClick = { transfer = true }) { Text("Nuevo traspaso") }
@@ -95,9 +99,20 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
                 Text("$count · Total: ${formatSigned(totalOf(found, filter))}", Modifier.padding(top = 8.dp), fontWeight = FontWeight.Medium)
             }
         }
-        if (days.isEmpty()) item { Muted(if (!filter.isActive) "Todavía no hay movimientos." else "Sin resultados.", Modifier.padding(top = 24.dp)) }
+        if (days.isEmpty()) item {
+            Column(Modifier.padding(top = 24.dp)) {
+                Muted(if (!filter.isActive) "Todavía no hay movimientos. Añade el primero con el botón +." else "Sin resultados.")
+                if (filter.isActive) TextButton(onClick = { filter = Filter() }) { Text("Quitar filtros") }
+            }
+        }
         days.forEach { (day, movements) ->
-            if (day != null) item(key = day.toEpochDay()) { Muted(day.format(dayName).replaceFirstChar { it.uppercase() }, Modifier.padding(top = 20.dp, bottom = 4.dp)) }
+            if (day != null) item(key = day.toEpochDay()) {
+                val net = movements.filter { !it.internal && !it.pending && it.currency == "EUR" }.sumOf { it.amountMinor }
+                Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 4.dp)) {
+                    Muted(dayLabel(day, LocalDate.now(state.zone), dayName), Modifier.weight(1f))
+                    if (net != 0L) Muted(formatSigned(net))
+                }
+            }
             items(movements, key = { "m${it.id}" }) { movement ->
                 val on = movement.id in picked
                 val row = @Composable {

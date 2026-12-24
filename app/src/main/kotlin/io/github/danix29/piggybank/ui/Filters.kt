@@ -54,7 +54,7 @@ data class Filter(
  * nor an income, so the totals are the same as in the rest of the app.
  */
 fun UiState.filtered(filter: Filter, today: LocalDate): List<MovementEntity> {
-    val words = filter.query.trim().lowercase()
+    val query = filter.query.trim()
     val month = filter.period.back?.let { YearMonth.from(today).minusMonths(it) }
     val matching = movements.filter {
         val income = it.amountMinor > 0 && !it.refund
@@ -68,12 +68,15 @@ fun UiState.filtered(filter: Filter, today: LocalDate): List<MovementEntity> {
             (filter.minMinor == null || abs(it.amountMinor) >= filter.minMinor) && (filter.maxMinor == null || abs(it.amountMinor) <= filter.maxMinor) &&
             (filter.from == null || !it.date(zone).isBefore(filter.from)) && (filter.to == null || !it.date(zone).isAfter(filter.to)) && (filter.accountId == null || it.accountId == filter.accountId) && (filter.category == null || it.category == filter.category) &&
             (month == null || YearMonth.from(it.date(zone)) == month) &&
-            (words.isEmpty() || words in "${it.concept} ${it.note} ${it.category.label} ${accountLabel(it.accountId).orEmpty()} ${tags[it.id].orEmpty().joinToString(" ")}".lowercase())
+            (query.isEmpty() || io.github.danix29.piggybank.core.matchesSearch(
+                query, it.concept, displayName(it.concept), it.note, it.category.label, categoryName(it), accountLabel(it.accountId).orEmpty(),
+                tags[it.id].orEmpty().joinToString(" "), io.github.danix29.piggybank.core.amountSearchText(it.amountMinor),
+            ))
     }
     return when (filter.sort) {
         Sort.DATE -> matching
-        Sort.AMOUNT -> matching.sortedByDescending { abs(it.amountMinor) }
-        Sort.SHOP -> matching.sortedBy { it.concept.lowercase() }
+        Sort.AMOUNT -> matching.sortedWith(compareByDescending<MovementEntity> { abs(it.amountMinor) }.thenByDescending { it.at })
+        Sort.SHOP -> matching.sortedWith(compareBy<MovementEntity> { io.github.danix29.piggybank.core.searchKey(displayName(it.concept)) }.thenByDescending { it.at })
     }
 }
 

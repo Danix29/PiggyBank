@@ -11,6 +11,7 @@ import io.github.danix29.piggybank.ui.Filter
 import io.github.danix29.piggybank.ui.Period
 import io.github.danix29.piggybank.ui.Sort
 import io.github.danix29.piggybank.ui.UiState
+import io.github.danix29.piggybank.ui.dayLabel
 import io.github.danix29.piggybank.ui.filtered
 import io.github.danix29.piggybank.ui.noonOf
 import io.github.danix29.piggybank.ui.totalOf
@@ -101,5 +102,57 @@ class FiltersTest {
         val withHold = state.copy(movements = state.movements + hold)
         assertFalse(9L in withHold.filtered(Filter(direction = Direction.REVIEW), today).map { it.id })
         assertTrue(9L in withHold.filtered(Filter(direction = Direction.EXPENSES), today).map { it.id })
+    }
+}
+
+class SearchImprovementsTest {
+    private val zone = java.time.ZoneId.of("Europe/Madrid")
+    private val today = java.time.LocalDate.of(2026, 12, 15)
+    private fun m(id: Long, concept: String, minor: Long, note: String = "", at: java.time.LocalDate = today) =
+        MovementEntity(id = id, uid = "$id", amountMinor = minor, concept = concept, kind = Kind.CARD, at = noonOf(at, zone), accountId = "b100", category = Category.FOOD, note = note)
+    private val state = UiState(
+        movements = listOf(m(1, "Café Ñandú", -1_250), m(2, "Zapatería Ruiz", -4_990, "regalo para Ana"), m(3, "Álamo Café", -1_250, at = today.minusDays(1)), m(4, "Bar Zeta", -80)),
+        accounts = listOf(AccountEntity("b100", "B100")), zone = zone,
+    )
+    private fun ids(q: String) = state.filtered(Filter(query = q), today).map { it.id }
+
+    @Test fun `search ignores accents and case`() {
+        assertEquals(listOf(1L, 3), ids("cafe").sorted())
+        assertEquals(listOf(1L), ids("NANDU"))
+        assertEquals(listOf(3L), ids("alamo"))
+    }
+
+    @Test fun `search finds words in any order and across fields`() {
+        assertEquals(listOf(2L), ids("ana regalo"))
+        assertEquals(listOf(2L), ids("ruiz zapateria"))
+        assertEquals(listOf(2L), ids("ruiz b100"))
+    }
+
+    @Test fun `search finds amounts typed with comma, dot or cents`() {
+        assertEquals(listOf(1L, 3), ids("12,50").sorted())
+        assertEquals(listOf(1L, 3), ids("12.50").sorted())
+        assertEquals(listOf(2L), ids("49,90"))
+        assertEquals(listOf(4L), ids("0,80"))
+    }
+
+    @Test fun `shop order ignores accents and ties go to the newest`() {
+        val order = state.filtered(Filter(sort = Sort.SHOP), today).map { it.id }
+        assertEquals(listOf(3L, 4, 1, 2), order)
+        val byAmount = state.filtered(Filter(sort = Sort.AMOUNT), today).map { it.id }
+        assertEquals(listOf(2L, 1, 3, 4), byAmount)
+    }
+
+    @Test fun `day titles say today and yesterday`() {
+        val long = java.time.format.DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM yyyy", io.github.danix29.piggybank.SPANISH)
+        assertEquals("Hoy", dayLabel(today, today, long))
+        assertEquals("Ayer", dayLabel(today.minusDays(1), today, long))
+        assertEquals("Lunes, 7 de diciembre 2026", dayLabel(today.minusDays(8), today, long))
+    }
+
+    @Test fun `amounts are spoken in words`() {
+        assertEquals("12 euros con 34 céntimos", io.github.danix29.piggybank.spokenMoney(1_234))
+        assertEquals("menos 5 euros", io.github.danix29.piggybank.spokenMoney(-500))
+        assertEquals("menos 80 céntimos", io.github.danix29.piggybank.spokenMoney(-80))
+        assertEquals("1200 JPY", io.github.danix29.piggybank.spokenMoney(1_200, "JPY"))
     }
 }
