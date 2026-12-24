@@ -4,6 +4,7 @@
  * @OnlyCurrentDoc
  */
 const SECRET_SHA256 = '__SECRET_SHA256__';
+const VERSION = 2; // grows when the script gains an action, so the tools can tell an old script
 const SHEET_NAME = 'Movimientos';
 const HEADER = ['ID', 'Orden', 'Borrado', 'Fecha', 'Concepto', 'Categoría', 'Tipo', 'Importe', 'Cuenta', 'Interno', 'Cambio', 'Nota', 'NotaExcel', 'EditadoExcel'];
 const INVESTMENTS_SHEET = 'Inversiones';
@@ -44,7 +45,7 @@ function doPost(e) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return reply({ ok: false, error: 'busy' });
   try {
-    if (request.action === 'ping') return reply({ ok: true });
+    if (request.action === 'ping') return reply({ ok: true, version: VERSION });
     if (request.action === 'push') return reply(push(request.changes));
     if (request.action === 'pull') return reply(pull(Number(request.since) || 0));
     if (request.action === 'edits') return reply(edits(request.edits));
@@ -250,7 +251,8 @@ function validate(change) {
 
 /** The apostrophe keeps a shop called "=SUM(...)" as plain text instead of running it as a formula. */
 function text(value) {
-  return "'" + value;
+  // Control characters (except tab and line break) only come from broken or hostile text, and they confuse Sheets.
+  return "'" + String(value).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ');
 }
 
 function openSheet() {

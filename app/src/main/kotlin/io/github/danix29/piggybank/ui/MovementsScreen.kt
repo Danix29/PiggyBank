@@ -347,6 +347,11 @@ fun MovementEditor(movement: MovementEntity?, state: UiState, act: Act, prefill:
         Text(if (movement == null) "Nuevo movimiento" else "Editar movimiento", style = MaterialTheme.typography.titleLarge)
         Choices(listOf(false, true), income, { if (it) "Ingreso" else "Gasto" }) { income = it }
         AmountField(amount, "Importe") { amount = it }
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            // Many number keyboards have no operators: these keys write them.
+            listOf("+", "-", "×", "÷").forEach { op -> TextButton(onClick = { if (amount.lastOrNull()?.isDigit() == true) amount += op }) { Text(op) } }
+            if (io.github.danix29.piggybank.core.Calc.isOperation(amount) && minor != null) Muted("= ${formatMoney(minor)}", Modifier.padding(start = 8.dp))
+        }
         OutlinedTextField(concept, { concept = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Concepto") })
         if (movement == null && concept.trim().length >= 2) {
             // The newest movement of each shop that starts like this, with the category and account it had.
@@ -365,24 +370,23 @@ fun MovementEditor(movement: MovementEntity?, state: UiState, act: Act, prefill:
                 is CategoryRef.Custom -> { own = ref.id; category = state.customCategories.find { it.id == ref.id }?.parent ?: category }
             }
         }
+        val valid = minor != null && day != null && concept.isNotBlank()
+        fun save() {
+            val signed = if (income) minor!! else -minor!!
+            act {
+                if (movement == null) {
+                    val at = if (day == LocalDate.now()) System.currentTimeMillis() else noonOf(day!!, state.zone)
+                    addManual(signed, concept, category, account, at, note, own)
+                } else {
+                    val at = if (day == movement.date(state.zone)) movement.at else noonOf(day!!, state.zone)
+                    update(movement.id, signed, concept, account, at)
+                }
+            }
+        }
         Row {
-            Button(
-                enabled = minor != null && day != null && concept.isNotBlank(),
-                onClick = {
-                    val signed = if (income) minor!! else -minor!!
-                    act {
-                        if (movement == null) {
-                            val at = if (day == LocalDate.now()) System.currentTimeMillis() else noonOf(day!!, state.zone)
-                            addManual(signed, concept, category, account, at, note, own)
-                        } else {
-                            val at = if (day == movement.date(state.zone)) movement.at else noonOf(day!!, state.zone)
-                            update(movement.id, signed, concept, account, at)
-                        }
-                    }
-                    onSaved()
-                    onClose()
-                },
-            ) { Text("Guardar") }
+            Button(enabled = valid, onClick = { save(); onSaved(); onClose() }) { Text("Guardar") }
+            // Several payments in a row (the receipts of a trip, a day of shopping) keep the date and the account.
+            if (movement == null) TextButton(enabled = valid, onClick = { save(); amount = ""; concept = ""; note = ""; category = Category.OTHER; own = null }) { Text("Guardar y otro") }
             TextButton(onClick = onClose) { Text("Cancelar") }
         }
     }
