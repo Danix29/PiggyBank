@@ -8,7 +8,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings as SystemSettings
-import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -350,7 +349,7 @@ private fun SyncSection() {
             return@Section
         }
         error?.let { Text(explainBridgeError(it), color = LocalMoneyColors.current.warning, modifier = Modifier.padding(bottom = 8.dp)) }
-        val last = DateUtils.getRelativeTimeSpanString(app.bridge.lastSuccess).toString().lowercase()
+        val last = io.github.danix29.piggybank.core.ago(app.bridge.lastSuccess, System.currentTimeMillis())
         Muted(if (waiting == 0) "Todo enviado a tu hoja de Google." else "$waiting pendientes. Último envío: $last.", Modifier.padding(bottom = 10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SecondaryButton("Sincronizar ahora", enabled = waiting > 0) { SyncWorker.request(context, now = true) }

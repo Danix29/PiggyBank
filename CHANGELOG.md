@@ -17,6 +17,15 @@
 - A busy or failing script is told apart in the sync status.
 - Tooling: `release.ps1` checks branch, origin and `gh` and uses these notes; `install.ps1 -Uninstall`; privacy check covers more files and patterns; docs on privacy, sync and FAQ.
 
+- Performance: a month is summed in one pass and once per state; searches use an index folded once; the day of each movement is converted once; derived figures of the state are lazy; formats and regexes are created once; release strips verbose logs and unused library languages. `PerformanceBudgetTest` guards it with 20,000 movements.
+- Search syntax: `"exact phrase"`, `-word` to leave out, `>50` and `<5` for amounts.
+- Calculator: parentheses, unary minus and percentages (`200-10%`, `80*25%`).
+- Dates in words: "anteayer", "hace 3 días", "lunes", "15 dic", "15 de diciembre de 2025". Amounts with a space or an apostrophe for thousands ("1 234,56 €", "1'234.50 CHF").
+- Analysis: "Cómo gastas" (streak without spending, longest run, average and median purchase, weekend share, months saving, best and worst month, rounding savings). Home: days without spending and days to the usual payday.
+- Core helpers: `splitEvenly`, `savingsAfter`, `monthsToTarget`, `inflationAdjusted`, `isValidIban`, `maskIban`, `ago`, `plural`.
+- Desktop tool: `doctor`, `version`, `status --json`, last success as "hace 2 h", clear message when there is no configuration.
+- Docs: performance, testing, release, troubleshooting, search syntax, desktop tool, accessibility, glossary, roadmap and three decision records. `scripts/check.ps1` runs every suite; `scripts/size-report.ps1` prints the APK size.
+
 ## 1.16.0
 
 Phases 6 and 7 of the roadmap: analysis, reports, statements, automatic backup, two-way Excel sync, customizable home.

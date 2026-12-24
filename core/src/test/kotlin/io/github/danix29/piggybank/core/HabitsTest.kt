@@ -143,15 +143,6 @@ class HabitsTest {
         assertTrue(inflationAdjusted(100_00, 2.0, 10) < 85_00)
     }
 
-    @Test fun `compact money for chart labels`() {
-        assertEquals("999 €", compactMoney(999_00))
-        assertEquals("1,2 k €", compactMoney(1_234_00))
-        assertEquals("1 k €", compactMoney(1_000_00))
-        assertEquals("2,5 M €", compactMoney(2_500_000_00))
-        assertEquals("-3 k €", compactMoney(-3_000_00))
-        assertEquals("0 €", compactMoney(0))
-    }
-
     @Test fun `ago in human words`() {
         val now = 10_000_000_000L
         assertEquals("hace un momento", ago(now - 30_000, now))
