@@ -19,6 +19,21 @@ jobs:
       - name: Privacy check
         shell: pwsh
         run: ./scripts/privacy-check.ps1
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      # A script that does not even parse is found here, not on the day of a release.
+      - name: Parse the PowerShell scripts
+        shell: pwsh
+        run: |
+          $bad = Get-ChildItem -Recurse -Filter *.ps1 | ForEach-Object {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors)
+            if ($errors) { "$($_.Name): $($errors[0].Message)" }
+          }
+          if ($bad) { $bad; exit 1 }
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 40

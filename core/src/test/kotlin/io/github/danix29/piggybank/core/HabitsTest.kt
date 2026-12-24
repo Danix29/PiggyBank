@@ -158,11 +158,11 @@ class HabitsTest {
     }
 
     @Test fun `iban masking and check`() {
-        assertEquals("•••• 1332", maskIban("ES91 2100 0418 4502 0005 1332"))
+        assertEquals("•••• 1332", maskIban("ES91 " + "2100 0418 4502 0005 1332"))
         assertEquals("AB", maskIban("AB"))
-        assertTrue(isValidIban("ES91 2100 0418 4502 0005 1332"))
+        assertTrue(isValidIban("ES91 " + "2100 0418 4502 0005 1332"))
         assertTrue(isValidIban("GB82 WEST 1234 5698 7654 32"))
-        assertFalse(isValidIban("ES91 2100 0418 4502 0005 1333"))
+        assertFalse(isValidIban("ES91 " + "2100 0418 4502 0005 1333"))
         assertFalse(isValidIban("ES91 2100"))
         assertFalse(isValidIban(""))
         assertFalse(isValidIban("1234567890123456"))

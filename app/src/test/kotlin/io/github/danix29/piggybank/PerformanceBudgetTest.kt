@@ -69,3 +69,42 @@ class PerformanceBudgetTest {
         assertEquals(state.summary(month).expense, -state.flow(month, income = false).sumOf { it.amountMinor })
     }
 }
+
+class UncategorizedTest {
+    private val zone = ZoneId.of("Europe/Madrid")
+    private fun m(id: Long, category: Category, byUser: Boolean = false, pending: Boolean = false, minor: Long = -500) = MovementEntity(
+        id = id, uid = "$id", amountMinor = minor, concept = "Comercio $id", kind = Kind.CARD, at = 1_000_000L * id, accountId = "b100",
+        category = category, categoryByUser = byUser, needsCheck = pending,
+    )
+
+    @Test fun `only what is still other, not chosen by the user and counted is uncategorized`() {
+        val state = UiState(
+            movements = listOf(m(1, Category.OTHER), m(2, Category.OTHER, byUser = true), m(3, Category.FOOD), m(4, Category.OTHER, pending = true), m(5, Category.OTHER, minor = 0), m(6, Category.OTHER)),
+            zone = zone,
+        )
+        assertEquals(listOf(1L, 6L), state.uncategorized.map { it.id })
+    }
+}
+
+class HabitsOfTest {
+    private val zone = ZoneId.of("Europe/Madrid")
+    private val today = LocalDate.of(2026, 12, 24)
+    private fun spend(id: Long, day: LocalDate, minor: Long) = MovementEntity(
+        id = id, uid = "$id", amountMinor = -minor, concept = "Comercio $id", kind = Kind.CARD,
+        at = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli(), accountId = "b100", category = Category.FOOD,
+    )
+
+    @Test fun `the figures of the month come from the shared lines`() {
+        val state = UiState(
+            movements = listOf(spend(1, LocalDate.of(2026, 12, 19), 10_00), spend(2, LocalDate.of(2026, 12, 21), 30_00)), // Saturday and Monday
+            zone = zone,
+        )
+        val habits = io.github.danix29.piggybank.ui.habitsOf(state, YearMonth.of(2026, 12), today)
+        assertEquals(3, habits.streak)
+        assertEquals(20_00L, habits.tickets?.average)
+        assertEquals(25, habits.weekend)
+        assertEquals(18, habits.longestRun) // 1..18
+        assertEquals(0, habits.savingMonths)
+        assertEquals(0L, habits.roundUp)
+    }
+}

@@ -73,7 +73,7 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
     var more by rememberSaveable { mutableStateOf(false) }
     var transfer by rememberSaveable { mutableStateOf(false) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
-    val others = remember(state) { state.movements.count { it.category == Category.OTHER && it.subcategory == null && !it.categoryByUser && !it.pending && !it.internal && it.amountMinor != 0L } }
+    val others = state.uncategorized.size
     var action by rememberSaveable { mutableStateOf<BulkAction?>(null) }
     val remove = LocalUndoable.current
     val export = rememberCsvExport(state)
