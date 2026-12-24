@@ -73,7 +73,7 @@ class QuoteClient(private val now: () -> Long = System::currentTimeMillis, priva
         QuoteParser.geckoId(symbol)?.takeIf { symbol.endsWith("-EUR", true) || symbol.endsWith("-USD", true) }?.let { id ->
             attempt { QuoteParser.gecko(fetch("$GECKO/simple/price?ids=$id&vs_currencies=eur&include_24hr_change=true", MAX_JSON), id) }?.let { return it }
         }
-        if (Regex("[A-Za-z]{1,5}").matches(symbol)) return attempt { QuoteParser.stooq(fetch("$STOOQ/q/l/?s=${symbol.lowercase()}.us&f=sd2t2ohlcv&h&e=csv", MAX_JSON)) }
+        if (usSymbol.matches(symbol)) return attempt { QuoteParser.stooq(fetch("$STOOQ/q/l/?s=${symbol.lowercase()}.us&f=sd2t2ohlcv&h&e=csv", MAX_JSON)) }
         return null
     }
 
@@ -128,6 +128,7 @@ class QuoteClient(private val now: () -> Long = System::currentTimeMillis, priva
 }
 
 private const val TIMEOUT = 10_000
+private val usSymbol = Regex("[A-Za-z]{1,5}")
 private val threeAtOnce = Dispatchers.IO.limitedParallelism(3)
 
 /** Cancelling closes the connection, so leaving the app does not wait for an answer. */
