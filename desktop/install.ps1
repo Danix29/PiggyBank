@@ -1,7 +1,14 @@
 # Installs the desktop tool for this user and runs it every two hours. No administrator rights needed.
-# -OnACOnly: it does not run on battery, to spare the laptop.
-param([switch]$OnACOnly)
+# -OnACOnly: it does not run on battery, to spare the laptop. -Uninstall: removes the schedule and the code.
+param([switch]$OnACOnly, [switch]$Uninstall)
 $ErrorActionPreference = 'Stop'
+if ($Uninstall) {
+    # Removes the schedule and the copy of the code. The settings, the log and the secret stay in ~/.piggybank.
+    Unregister-ScheduledTask -TaskName 'PiggyBank Excel' -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $env:USERPROFILE '.piggybank\desktop\piggybank_desktop') -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Output 'Desinstalado. Tus ajustes y la clave siguen en ~/.piggybank.'
+    exit 0
+}
 $root = Split-Path $PSScriptRoot
 $base = Join-Path $env:USERPROFILE '.piggybank'
 $target = Join-Path $base 'desktop'

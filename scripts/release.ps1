@@ -13,8 +13,23 @@ function Invoke-Native([string]$What, [scriptblock]$Command) {
 }
 
 if (git status --porcelain) { throw 'Hay cambios sin guardar en git.' }
+if (-not $DryRun) {
+    # Publishing from another branch, or from one that is behind, would leave out what was done elsewhere.
+    if ((git rev-parse --abbrev-ref HEAD) -ne 'main') { throw 'Publica desde la rama main.' }
+    Invoke-Native 'git fetch' { git fetch origin main --quiet }
+    if ([int](git rev-list --count 'HEAD..origin/main') -gt 0) { throw 'origin/main tiene cambios que no tienes: haz git pull antes.' }
+    gh auth status *> $null
+    if ($LASTEXITCODE -ne 0) { throw 'gh no tiene la sesión iniciada: ejecuta gh auth login.' }
+}
 $version = ConvertFrom-StringData (Get-Content version.properties -Raw)
 $tag = "v$($version.name)"
+# Without -Notes, the notes are the section of this version in CHANGELOG.md, or else the unreleased one.
+if (-not $PSBoundParameters.ContainsKey('Notes') -and (Test-Path CHANGELOG.md)) {
+    $log = Get-Content CHANGELOG.md -Raw
+    foreach ($title in @($version.name, 'Unreleased')) {
+        if ($log -match "(?ms)^## $([regex]::Escape($title))\s*\r?\n(.*?)(?=^## |\z)") { $Notes = $Matches[1].Trim(); break }
+    }
+}
 if (git tag --list $tag) { throw "La versión $tag ya existe. Sube code y name en version.properties." }
 
 # Nothing private may be published: keys, data files, workbooks or tokens.
