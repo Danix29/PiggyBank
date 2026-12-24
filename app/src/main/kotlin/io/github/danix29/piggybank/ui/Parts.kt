@@ -31,13 +31,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.formatMoney
+import io.github.danix29.piggybank.spokenMoney
 import io.github.danix29.piggybank.short
 
 private val rounded = RoundedCornerShape(16.dp)
@@ -67,7 +73,7 @@ fun Panel(modifier: Modifier = Modifier, highlight: Boolean = false, onClick: ((
     val line = if (highlight) LocalMoneyColors.current.warning else MaterialTheme.colorScheme.outlineVariant
     Column(
         modifier.fillMaxWidth().padding(bottom = 10.dp).clip(rounded).border(1.dp, line, rounded)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(16.dp),
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp), content = content,
     )
 }
@@ -76,7 +82,7 @@ fun Panel(modifier: Modifier = Modifier, highlight: Boolean = false, onClick: ((
 @Composable
 fun Line(title: String, detail: String? = null, value: String? = null, valueColor: Color = Color.Unspecified, onClick: (() -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .heightIn(min = 48.dp).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -103,6 +109,7 @@ fun Muted(text: String, modifier: Modifier = Modifier) =
 fun Bar(fraction: Float, color: Color = MaterialTheme.colorScheme.primary) {
     Box(
         Modifier.fillMaxWidth().padding(bottom = 6.dp).height(6.dp).clip(RoundedCornerShape(3.dp))
+            .semantics { progressBarRangeInfo = ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f) }
             .background(MaterialTheme.colorScheme.surfaceContainerHighest),
     ) {
         Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(color))
@@ -138,7 +145,15 @@ fun MovementRow(movement: MovementEntity, state: UiState, showDate: Boolean = fa
     val positive = movement.amountMinor > 0 && !movement.internal
     Row(
         Modifier.fillMaxWidth().then(if (selected) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier)
-            .combinedClickable(onLongClick = onLongClick, onClick = onClick).heightIn(min = 56.dp).padding(vertical = 8.dp),
+            .combinedClickable(onLongClick = onLongClick, onClick = onClick).heightIn(min = 56.dp).padding(vertical = 8.dp)
+            .semantics(mergeDescendants = true) {
+                this.selected = selected
+                contentDescription = listOfNotNull(
+                    state.displayName(movement.concept).ifEmpty { "Sin concepto" }, state.categoryName(movement),
+                    if (showDate) movement.date(state.zone).short() else null, spokenMoney(movement.amountMinor, movement.currency),
+                    if (movement.pending && !movement.provisional) "por revisar" else null,
+                ).joinToString(", ")
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(state.categoryIcon(movement), Modifier.width(36.dp), style = MaterialTheme.typography.titleMedium)

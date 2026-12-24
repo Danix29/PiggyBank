@@ -15,6 +15,13 @@ private val strictDate = DateTimeFormatter.ofPattern("d/M/uuuu").withResolverSty
 
 fun parseTypedDate(text: String): LocalDate? = runCatching { LocalDate.parse(text.trim(), strictDate) }.getOrNull()
 
+/** "Hoy", "Ayer" or the long date, for the title of a day in a list. */
+fun dayLabel(day: LocalDate, today: LocalDate, long: DateTimeFormatter): String = when (day) {
+    today -> "Hoy"
+    today.minusDays(1) -> "Ayer"
+    else -> day.format(long).replaceFirstChar { it.uppercase() }
+}
+
 fun noonOf(day: LocalDate, zone: ZoneId): Long = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
 
 @Composable

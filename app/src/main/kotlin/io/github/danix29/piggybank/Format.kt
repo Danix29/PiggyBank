@@ -47,6 +47,21 @@ private val percent = ThreadLocal.withInitial {
 /** "+1,25 %". The sign is always there, because color alone does not tell everybody a gain from a loss. */
 fun formatChange(percentage: Double): String = (if (percentage > 0) "+" else "") + percent.get()!!.format(percentage / 100)
 
+/** What a screen reader says: "12 euros con 34 céntimos", with its sign in words. */
+fun spokenMoney(minor: Long, currency: String = "EUR"): String {
+    if (Discreet.on) return "importe oculto"
+    val abs = kotlin.math.abs(minor)
+    val unit = runCatching { Currency.getInstance(currency).defaultFractionDigits }.getOrDefault(2).coerceAtLeast(0)
+    val sign = if (minor < 0) "menos " else ""
+    val name = if (currency == "EUR") "euros" else currency
+    if (unit == 0) return "$sign$abs $name"
+    val factor = Math.pow(10.0, unit.toDouble()).toLong()
+    val whole = abs / factor
+    val rest = abs % factor
+    if (whole == 0L && currency == "EUR") return "$sign$rest céntimos"
+    return if (rest == 0L) "$sign$whole $name" else "$sign$whole $name con $rest ${if (currency == "EUR") "céntimos" else "decimales"}"
+}
+
 fun formatSigned(minor: Long): String = (if (minor > 0) "+" else "") + formatMoney(minor)
 
 /** As many decimals as the units have, up to eight. */
