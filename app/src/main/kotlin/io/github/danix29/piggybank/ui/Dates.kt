@@ -34,4 +34,5 @@ fun noonOf(day: LocalDate, zone: ZoneId): Long = day.atTime(12, 0).atZone(zone).
 @Composable
 fun DateField(value: String, label: String = "Fecha (día/mes/año)", onChange: (String) -> Unit) = OutlinedTextField(
     value, onChange, Modifier.fillMaxWidth(), singleLine = true, label = { Text(label) }, isError = parseTypedDate(value) == null,
+    supportingText = { if (parseTypedDate(value) == null) Text("Día/mes/año, o «hoy» y «ayer»") },
 )
