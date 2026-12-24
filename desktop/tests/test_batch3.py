@@ -78,3 +78,67 @@ def test_a_running_sync_makes_the_second_one_exit_quietly(monkeypatch: pytest.Mo
     monkeypatch.setattr(config, "get_secret", lambda: "s")
     with SyncLock(tmp_path / "sync.lock"):
         assert main_module.run_sync() == 0
+
+
+# ---- diagnostics ----
+
+from datetime import datetime  # noqa: E402
+
+from piggybank_desktop.diagnostics import age_text, config_problems, status_data  # noqa: E402
+
+NOW = datetime(2026, 12, 24, 12, 0, 0)
+
+
+@pytest.mark.parametrize(
+    ("then", "expected"),
+    [
+        ("2026-12-24T11:59:40", "hace un momento"),
+        ("2026-12-24T11:55:00", "hace 5 min"),
+        ("2026-12-24T10:00:00", "hace 2 h"),
+        ("2026-12-23T08:00:00", "ayer"),
+        ("2026-12-20T12:00:00", "hace 4 días"),
+        ("2027-01-01T00:00:00", "ahora"),
+        ("", "nunca"),
+        ("no es una fecha", "nunca"),
+    ],
+)
+def test_age_text(then: str, expected: str) -> None:
+    assert age_text(then, NOW) == expected
+
+
+def _config(tmp_path: Path, **changes: object) -> Config:
+    book = tmp_path / "libro.xlsx"
+    book.write_text("")
+    values: dict[str, object] = {"workbook": str(book), "sheet": "Movimientos", "header": ["a"]}
+    values.update(changes)
+    return Config(**values)  # type: ignore[arg-type]
+
+
+def test_a_good_config_has_no_problems(tmp_path: Path) -> None:
+    assert config_problems(_config(tmp_path, url="https://script.google.com/macros/s/AKfycbExample-123/exec", secret="x")) == []
+
+
+def test_problems_are_named_so_they_can_be_fixed(tmp_path: Path) -> None:
+    problems = config_problems(_config(tmp_path, workbook=str(tmp_path / "falta.xlsx"), sheet=" ", first_row=1, url="http://otro.example/exec", header=[]))
+    text = " ".join(problems)
+    for expected in ("No existe el libro falta.xlsx", "nombre de la hoja", "primera fila", "forma https://script.google.com", "forma https:", "header"):
+        assert expected in text
+
+
+def test_status_json_has_no_secret_nor_address(tmp_path: Path) -> None:
+    data = status_data(_config(tmp_path, url="https://script.google.com/macros/s/AKfycbExample-123/exec", secret="SECRETO", last_ok="2026-12-24T11:00:00"), NOW)
+    assert data["connected"] is True and data["last_ok_age"] == "hace 1 h" and data["workbook"] == "libro.xlsx"
+    assert "SECRETO" not in json.dumps(data) and "script.google.com" not in json.dumps(data)
+
+
+def test_version_and_doctor_commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from piggybank_desktop import __version__
+
+    assert __version__.count(".") == 2
+    monkeypatch.setattr(Config, "load", classmethod(lambda cls, path=None: _config(tmp_path, header=[])))
+    assert main_module.doctor() == 1
+    assert "header" in capsys.readouterr().out
+    monkeypatch.setattr(Config, "load", classmethod(lambda cls, path=None: _config(tmp_path)))
+    assert main_module.doctor() == 0
+    assert main_module.status(as_json=True) == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["sheet"] == "Movimientos"

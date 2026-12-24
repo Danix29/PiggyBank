@@ -1,4 +1,6 @@
-"""Usage: python -m piggybank_desktop [--verbose] sync [--dry-run] | status | prepare | connect <address> | qr | rotate | header | archive [years] | check"""
+"""Usage: python -m piggybank_desktop [--verbose] sync [--dry-run] | status [--json] | doctor | version | prepare | connect <address> | qr | rotate | header | archive [years] | check
+
+Exit codes: 0 well done, 1 something failed (see desktop.log), 2 wrong usage."""
 
 from __future__ import annotations
 
@@ -15,7 +17,9 @@ from datetime import date, datetime
 from urllib.parse import quote
 
 from .bridge import Bridge, BridgeError
+from . import __version__
 from .config import HOME, Config
+from .diagnostics import age_text, config_problems, status_data
 from .edits import EditState
 from .lock import AlreadyRunning, SyncLock
 from .notify import should_notify, toast
@@ -68,15 +72,29 @@ def run_sync(dry_run: bool = False) -> int:
     return 0
 
 
-def status() -> int:
+def status(as_json: bool = False) -> int:
     """What the tool knows about itself, with nothing of the data: when it last worked and how it is set."""
     config = Config.load()
+    if as_json:
+        import json
+
+        print(json.dumps(status_data(config), ensure_ascii=False))
+        return 0
     print(f"Conectado: {'sí' if config.url else 'no'}")
-    print(f"Última sincronización correcta: {config.last_ok or 'nunca'}")
+    print(f"Última sincronización correcta: {age_text(config.last_ok)}" + (f" ({config.last_ok})" if config.last_ok else ""))
     print(f"Fallos seguidos: {config.failures}")
     print(f"Libro: {Path(config.workbook).name} · hoja {config.sheet} · desde la fila {config.first_row}")
     print(f"Columnas guardadas: {'sí' if config.header else 'no (ejecuta header)'}")
     return 0
+
+
+def doctor() -> int:
+    """Looks for what would make the next sync fail, without running it."""
+    problems = config_problems(Config.load())
+    for problem in problems:
+        print(f"- {problem}")
+    print("Todo en orden." if not problems else f"{len(problems)} cosas por arreglar.")
+    return 1 if problems else 0
 
 
 def prepare() -> int:
@@ -196,6 +214,13 @@ if __name__ == "__main__":
         match arguments:
             case ["status"]:
                 sys.exit(status())
+            case ["status", "--json"]:
+                sys.exit(status(as_json=True))
+            case ["doctor"]:
+                sys.exit(doctor())
+            case ["version"]:
+                print(__version__)
+                sys.exit(0)
             case ["sync"]:
                 sys.exit(run_sync())
             case ["sync", "--dry-run"]:
@@ -222,6 +247,9 @@ if __name__ == "__main__":
             case _:
                 print(__doc__)
                 sys.exit(2)
+    except FileNotFoundError:
+        print("Todavía no hay configuración. Ejecuta desktop\\install.ps1.")
+        sys.exit(1)
     except Exception as error:  # The log never includes the message: it could quote bank data.
         log.error("Error inesperado: %s", type(error).__name__)
         sys.exit(1)
