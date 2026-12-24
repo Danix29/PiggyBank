@@ -11,6 +11,7 @@ import io.github.danix29.piggybank.ui.Filter
 import io.github.danix29.piggybank.ui.Period
 import io.github.danix29.piggybank.ui.Sort
 import io.github.danix29.piggybank.ui.UiState
+import io.github.danix29.piggybank.short
 import io.github.danix29.piggybank.ui.dayLabel
 import io.github.danix29.piggybank.ui.filtered
 import io.github.danix29.piggybank.ui.noonOf
@@ -154,5 +155,35 @@ class SearchImprovementsTest {
         assertEquals("menos 5 euros", io.github.danix29.piggybank.spokenMoney(-500))
         assertEquals("menos 80 céntimos", io.github.danix29.piggybank.spokenMoney(-80))
         assertEquals("1200 JPY", io.github.danix29.piggybank.spokenMoney(1_200, "JPY"))
+    }
+}
+
+class FormatBatch2Test {
+    private val today = java.time.LocalDate.of(2026, 12, 15)
+
+    @Test fun `typed amounts can be an operation`() {
+        assertEquals(1_550L, io.github.danix29.piggybank.parseTypedAmount("12+3,5"))
+        assertEquals(1_234L, io.github.danix29.piggybank.parseTypedAmount("12,34"))
+        assertEquals(null, io.github.danix29.piggybank.parseTypedAmount("3-5"))
+        assertEquals(null, io.github.danix29.piggybank.parseTypedAmount("2/0"))
+    }
+
+    @Test fun `typed dates accept several separators, two digit years, today and yesterday`() {
+        val day = java.time.LocalDate.of(2026, 12, 5)
+        for (text in listOf("5/12/2026", "05-12-2026", "5.12.2026", "5/12/26", " 5.12.26 ")) assertEquals(text, day, io.github.danix29.piggybank.ui.parseTypedDate(text))
+        assertEquals(null, io.github.danix29.piggybank.ui.parseTypedDate("31/02/2026"))
+        assertEquals(java.time.LocalDate.now(), io.github.danix29.piggybank.ui.parseTypedDate("hoy"))
+        assertEquals(today, io.github.danix29.piggybank.ui.parseTypedDate("Hoy", today))
+        assertEquals(today.minusDays(1), io.github.danix29.piggybank.ui.parseTypedDate("ayer", today))
+    }
+
+    @Test fun `short dates add the year only when it is another one`() {
+        assertEquals("3 abr", java.time.LocalDate.of(2026, 4, 3).short(today).replace(".", ""))
+        assertTrue(java.time.LocalDate.of(2025, 4, 3).short(today).endsWith("2025"))
+    }
+
+    @Test fun `unknown currencies and impossible changes do not print rubbish`() {
+        assertEquals("—", io.github.danix29.piggybank.formatChange(Double.NaN))
+        assertEquals("—", io.github.danix29.piggybank.formatChange(Double.POSITIVE_INFINITY))
     }
 }

@@ -6,19 +6,21 @@ import java.math.BigDecimal
 data class Money(val minor: Long, val currency: String = "EUR")
 
 object AmountParser {
-    private const val CURRENCY = """€|EUR\b|euros?\b|US\$|\$|USD\b|£|GBP\b|¥|JPY\b|CHF\b"""
+    private const val CURRENCY = """€|EUR\b|euros?\b|US\$|\$|USD\b|£|GBP\b|¥|JPY\b|CHF\b|CAD\b|AUD\b|SEK\b|NOK\b|DKK\b|PLN\b|zł"""
     private const val NUMBER = """\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?"""
     private val amount = Regex(
         """(?<![\w.,])([-−+]?)\s?($CURRENCY)?\s?([-−]?)($NUMBER)(?!\d)\s?($CURRENCY)?""",
         RegexOption.IGNORE_CASE,
     )
+    /** Banks write a negative amount as "(12,50 €)". Same length as the original, so the positions found stay valid. */
+    private val parenthesized = Regex("""\(\s?(?:$CURRENCY)?\s?\d[\d.,]*\s?(?:$CURRENCY)?\s?\)""", RegexOption.IGNORE_CASE)
     private val spaces = Regex("[   ]")
     private val noDecimals = setOf("JPY")
 
     fun findAll(text: String): List<Money> = locate(text).map { it.second }
 
     internal fun locate(text: String): List<Pair<IntRange, Money>> =
-        amount.findAll(text.replace(spaces, " ")).mapNotNull { match ->
+        amount.findAll(text.replace(spaces, " ").replace(parenthesized) { "-" + it.value.substring(1, it.value.length - 1) + " " }).mapNotNull { match ->
             val (sign, before, innerSign, number, after) = match.destructured
             val symbol = before.ifEmpty { after }
             if (symbol.isEmpty()) return@mapNotNull null
@@ -35,6 +37,12 @@ object AmountParser {
         "£", "GBP" -> "GBP"
         "¥", "JPY" -> "JPY"
         "CHF" -> "CHF"
+        "CAD" -> "CAD"
+        "AUD" -> "AUD"
+        "SEK" -> "SEK"
+        "NOK" -> "NOK"
+        "DKK" -> "DKK"
+        "PLN", "ZŁ" -> "PLN"
         else -> "EUR"
     }
 

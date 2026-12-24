@@ -45,6 +45,7 @@ import io.github.danix29.piggybank.data.MovementEntity
 import io.github.danix29.piggybank.formatMoney
 import io.github.danix29.piggybank.spokenMoney
 import io.github.danix29.piggybank.short
+import java.time.LocalDate
 
 private val rounded = RoundedCornerShape(16.dp)
 
@@ -150,7 +151,7 @@ fun MovementRow(movement: MovementEntity, state: UiState, showDate: Boolean = fa
                 this.selected = selected
                 contentDescription = listOfNotNull(
                     state.displayName(movement.concept).ifEmpty { "Sin concepto" }, state.categoryName(movement),
-                    if (showDate) movement.date(state.zone).short() else null, spokenMoney(movement.amountMinor, movement.currency),
+                    if (showDate) movement.date(state.zone).short(LocalDate.now(state.zone)) else null, spokenMoney(movement.amountMinor, movement.currency),
                     if (movement.pending && !movement.provisional) "por revisar" else null,
                 ).joinToString(", ")
             },
@@ -161,7 +162,7 @@ fun MovementRow(movement: MovementEntity, state: UiState, showDate: Boolean = fa
             Text(state.displayName(movement.concept).ifEmpty { "Sin concepto" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val details = listOfNotNull(
                 state.accountLabel(movement.accountId),
-                if (showDate) movement.date(state.zone).short() else null,
+                if (showDate) movement.date(state.zone).short(LocalDate.now(state.zone)) else null,
                 if (movement.transferId != null) "Traspaso" else state.categoryName(movement),
                 if (movement.provisional) "Retención" else if (movement.pending) "Por revisar" else null,
                 if (movement.excluded) "Fuera de estadísticas" else null,

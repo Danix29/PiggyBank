@@ -116,3 +116,62 @@ class Phase6CoreTest {
         assertEquals(listOf(b), listOf(a, b).inMonth(YearMonth.of(2026, 2)))
     }
 }
+
+class Batch2CoreTest {
+    @org.junit.Test fun `calculator follows the usual order and the decimals of the app`() {
+        org.junit.Assert.assertEquals(1_550L, Calc.evalMinor("12+3,5"))
+        org.junit.Assert.assertEquals(123_416L, Calc.evalMinor("1.234,50-0,34"))
+        org.junit.Assert.assertEquals(2_997L, Calc.evalMinor("9,99*3"))
+        org.junit.Assert.assertEquals(750L, Calc.evalMinor("30/4"))
+        org.junit.Assert.assertEquals(1_400L, Calc.evalMinor("2+3*4"))
+        org.junit.Assert.assertEquals(333L, Calc.evalMinor("10/3"))
+        org.junit.Assert.assertEquals(500L, Calc.evalMinor("2 x 2,5"))
+        org.junit.Assert.assertEquals(-200L, Calc.evalMinor("3-5"))
+    }
+
+    @org.junit.Test fun `calculator refuses what is not an operation`() {
+        for (bad in listOf("", "5/0", "5+", "+5", "5++5", "5+a", "(5+3)", "1+" + "1".repeat(60), "5 5")) org.junit.Assert.assertNull(bad, Calc.evalMinor(bad))
+        org.junit.Assert.assertFalse(Calc.isOperation("-5"))
+        org.junit.Assert.assertFalse(Calc.isOperation("1.234,56"))
+        org.junit.Assert.assertTrue(Calc.isOperation("5+5"))
+    }
+
+    @org.junit.Test fun `negative amounts in brackets and more currencies`() {
+        org.junit.Assert.assertEquals(listOf(Money(-1_250, "EUR")), AmountParser.findAll("Cargo (12,50 €) en tienda"))
+        org.junit.Assert.assertEquals(listOf(Money(-1_250, "USD")), AmountParser.findAll("(\$12.50)"))
+        org.junit.Assert.assertEquals(listOf(Money(1_000, "SEK")), AmountParser.findAll("Pago 10,00 SEK"))
+        org.junit.Assert.assertEquals(listOf(Money(2_550, "PLN")), AmountParser.findAll("25,50 PLN"))
+        org.junit.Assert.assertEquals(listOf(Money(900, "CAD")), AmountParser.findAll("CAD 9,00"))
+        org.junit.Assert.assertEquals(listOf(Money(1_250, "EUR")), AmountParser.findAll("Total (IVA incl.) 12,50 €"))
+    }
+
+    @org.junit.Test fun `tags are tidied`() {
+        org.junit.Assert.assertEquals("japón-2027", normalizeTag("##Japón   2027"))
+        org.junit.Assert.assertEquals("a-b", normalizeTag(" a - - b "))
+        org.junit.Assert.assertEquals("viaje", normalizeTag("-viaje-"))
+        org.junit.Assert.assertNull(normalizeTag("  "))
+        org.junit.Assert.assertNull(normalizeTag("x".repeat(25)))
+    }
+}
+
+class HomeFiguresTest {
+    @org.junit.Test fun `due labels in words`() {
+        org.junit.Assert.assertEquals(listOf("Hoy", "Mañana", "En 5 días", "Ayer", "Hace 3 días"), listOf(0L, 1, 5, -1, -3).map(::dueLabel))
+    }
+
+    @org.junit.Test fun `percent changes and savings`() {
+        org.junit.Assert.assertEquals(25, percentChange(80_00, 100_00))
+        org.junit.Assert.assertEquals(-50, percentChange(200_00, 100_00))
+        org.junit.Assert.assertNull(percentChange(0, 100_00))
+        org.junit.Assert.assertEquals(20, savedPercent(1_000_00, 800_00))
+        org.junit.Assert.assertEquals(-10, savedPercent(1_000_00, 1_100_00))
+        org.junit.Assert.assertNull(savedPercent(0, 5))
+    }
+
+    @org.junit.Test fun `pace against a budget`() {
+        org.junit.Assert.assertEquals(Pace.OVER, paceAgainst(1_000, 1_001))
+        org.junit.Assert.assertEquals(Pace.CLOSE, paceAgainst(1_000, 900))
+        org.junit.Assert.assertEquals(Pace.WITHIN, paceAgainst(1_000, 899))
+        org.junit.Assert.assertNull(paceAgainst(0, 5))
+    }
+}
