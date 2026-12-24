@@ -16,3 +16,9 @@ __pycache__/
 .idea/
 # Planning notes describe personal accounts, so they stay local
 docs/superpowers/
+*.log
+.pytest_cache/
+.DS_Store
+pairing.png
+signing.properties
+*.tmp

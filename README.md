@@ -31,7 +31,11 @@ Needs JDK 17 and the Android SDK.
 ```
 ./gradlew :core:test :app:testDebugUnitTest
 ./gradlew :app:assembleDebug
+node --test bridge/code.test.mjs
+python -m pytest desktop      # the tests that need Excel are skipped when it is not installed
 ```
+
+More: [architecture](docs/architecture.md), [how to contribute](CONTRIBUTING.md), [security](SECURITY.md), [changelog](CHANGELOG.md).
 
 ## Privacy
 

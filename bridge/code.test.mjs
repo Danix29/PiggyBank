@@ -201,6 +201,18 @@ test('an oversized compressed body is refused before unpacking', () => {
   assert.equal(rows().length, 0);
 });
 
+test('ping tells the version of the script', () => {
+  const { call } = start();
+  assert.deepEqual(call('ping'), { ok: true, version: 2 });
+});
+
+test('control characters are replaced, tabs and line breaks stay', () => {
+  const { call, rows } = start();
+  call('push', { changes: [change('a', { concept: 'Ti\u0000e\u0007nda', note: 'línea 1\nlínea\t2\u007f' })] });
+  assert.equal(rows()[1][4], 'Ti e nda');
+  assert.equal(rows()[1][11], 'línea 1\nlínea\t2 ');
+});
+
 const edit = (uid, rest = {}) => ({ uid, editedAt: 10, ...rest });
 
 test('after an edit from the workbook a formula-like shop and the date stay text', () => {
