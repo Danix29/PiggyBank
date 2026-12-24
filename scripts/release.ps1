@@ -54,7 +54,10 @@ if ($DryRun) { Write-Output "Preparada $tag sin publicar: $out"; exit 0 }
 Invoke-Native 'git push' { git push origin main }
 # Draft first, so phones never see a release with a missing file.
 $extra = if ($PreRelease) { @('--prerelease') } else { @() }
-Invoke-Native 'crear versión' { gh release create $tag "$out\piggybank.apk" "$out\piggybank.json" --draft --target main @extra --title "PiggyBank $($version.name)" --notes $Notes }
+# Notes go through a file: multi-line text as a native argument gets mangled by Windows PowerShell 5.1.
+$notesFile = Join-Path $out 'notes.md'
+[IO.File]::WriteAllText($notesFile, $Notes, (New-Object Text.UTF8Encoding $false))
+Invoke-Native 'crear versión' { gh release create $tag "$out\piggybank.apk" "$out\piggybank.json" --draft --target main @extra --title "PiggyBank $($version.name)" --notes-file $notesFile }
 # A test version never becomes the latest one: only phones with the test channel on will see it.
 $flag = if ($PreRelease) { '--prerelease' } else { '--latest' }
 Invoke-Native 'publicar versión' { gh release edit $tag --draft=false $flag }
