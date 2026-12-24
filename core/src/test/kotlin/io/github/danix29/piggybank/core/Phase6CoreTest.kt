@@ -185,3 +185,27 @@ class SettingsIndexTest {
         for (title in SettingsIndex.titles) org.junit.Assert.assertTrue(title, matchesSearch(title.lowercase(), title, SettingsIndex.keywordsOf(title)))
     }
 }
+
+class MonthFiguresTest {
+    private val month = java.time.YearMonth.of(2026, 12)
+    private fun spend(id: Long, day: Int, minor: Long, m: java.time.YearMonth = month) = Spend(id, m.atDay(day), minor, Category.FOOD, "Tienda $id", "tienda$id")
+
+    @org.junit.Test fun `biggest expenses of the month, ties to the newest, refunds left out`() {
+        val spends = listOf(spend(1, 3, 5_000), spend(2, 9, 5_000), spend(3, 4, 900), spend(4, 5, -2_000), spend(5, 6, 7_000, month.minusMonths(1)), spend(6, 7, 100), spend(7, 8, 200), spend(8, 10, 300))
+        org.junit.Assert.assertEquals(listOf(2L, 1, 3, 8, 7), biggestSpends(spends, month).map { it.id })
+        org.junit.Assert.assertEquals(listOf(2L, 1), biggestSpends(spends, month, 2).map { it.id })
+        org.junit.Assert.assertTrue(biggestSpends(emptyList(), month).isEmpty())
+    }
+
+    @org.junit.Test fun `day figures count the quiet days and name the busiest one`() {
+        val spends = listOf(spend(1, 1, 1_000), spend(2, 1, 500), spend(3, 4, 3_000), spend(4, 20, 9_999))
+        val figures = dayFigures(spends, month, 5)
+        org.junit.Assert.assertEquals(4_500L, figures.total)
+        org.junit.Assert.assertEquals(900L, figures.average)
+        org.junit.Assert.assertEquals(month.atDay(4) to 3_000L, figures.busiest)
+        org.junit.Assert.assertEquals(3, figures.quietDays)
+        val empty = dayFigures(emptyList(), month, 0)
+        org.junit.Assert.assertEquals(DayFigures(0, 0, null, 1), empty)
+        org.junit.Assert.assertEquals(31, dayFigures(emptyList(), month, 99).quietDays)
+    }
+}
