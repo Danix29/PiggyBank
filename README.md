@@ -1,3 +1,5 @@
+<p align="center">🇪🇸 <b>Español</b> · <a href="README.en.md">🇬🇧 English</a></p>
+
 <div align="center">
 
 <img src="docs/images/hero-banner.png" alt="PiggyBank — Finanzas personales en piloto automático, 100 % local y sin credenciales bancarias" width="100%" />
@@ -14,6 +16,7 @@
 <img src="https://img.shields.io/badge/Kotlin-Compose%20%2B%20Room-9887EF?style=for-the-badge&labelColor=0D0D0D&logo=kotlin&logoColor=white" alt="Kotlin, Jetpack Compose y Room" />
 <img src="https://img.shields.io/badge/Privacidad-100%25%20local-0AAC23?style=for-the-badge&labelColor=0D0D0D" alt="100 % local" />
 <img src="https://img.shields.io/badge/Tema-Negro%20AMOLED-FF9EB0?style=for-the-badge&labelColor=0D0D0D" alt="Tema negro AMOLED" />
+<a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0AAC23?style=for-the-badge&labelColor=0D0D0D" alt="License MIT" /></a>
 
 <br /><br />
 
