@@ -8,7 +8,7 @@ Nothing, unless you turn something on. This is every case.
 | Sync (optional) | date, shop, category, amount, account, own note | your own private Google Sheet, with a secret only you hold | the text of the notice |
 | Prices of investments | a public symbol or ISIN | Yahoo Finance or Financial Times | units, amounts, accounts |
 | Updates | the request for the latest release | GitHub, this repository | any data of yours |
-| Backup | nothing: a file you choose, encrypted with your password | wherever you put it | — |
+| Backup | nothing: a file you choose, encrypted with your password or for your recovery key | wherever you put it | — |
 | Automatic backup | the same file, in the folder you chose, only when the app is open | that folder | — |
 
 ## On the phone
@@ -17,7 +17,7 @@ Nothing, unless you turn something on. This is every case.
 - Logs hold class names and counters, never an amount, a concept, an account, a note or the text of a notice.
 - The lock hides the app in the recent list and in screenshots. Discreet mode hides every amount on screen.
 - Alerts can be set to carry no amounts at all.
-- The pairing secret and the backup password are kept encrypted with a key of the Android Keystore.
+- The pairing secret and the backup password are kept encrypted with a key of the Android Keystore. With a recovery key, the phone keeps only the public key and no backup password.
 
 ## On the PC
 

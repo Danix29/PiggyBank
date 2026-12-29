@@ -19,6 +19,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -237,8 +239,10 @@ private fun MoreFilters(filter: Filter, onChange: (Filter) -> Unit, onClose: () 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Sheet(onClose: () -> Unit, content: @Composable () -> Unit) {
+fun Sheet(onClose: () -> Unit, secure: Boolean = false, content: @Composable () -> Unit) {
     ModalBottomSheet(
+        // With FLAG_SECURE: no screenshots and nothing in the list of recent apps.
+        properties = ModalBottomSheetProperties(securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit),
         onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {

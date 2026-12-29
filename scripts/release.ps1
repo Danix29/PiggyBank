@@ -35,7 +35,7 @@ if (git tag --list $tag) { throw "La versión $tag ya existe. Sube code y name e
 # Nothing private may be published: keys, data files, workbooks or tokens.
 & "$PSScriptRoot\privacy-check.ps1"
 
-& .\gradlew.bat :core:test :app:testDebugUnitTest :app:assembleRelease -q
+& .\gradlew.bat :core:test :app:testDebugUnitTest :app:assembleRelease :tools:classes -q
 Assert-Ok 'tests o compilación'
 
 $apk = 'app\build\outputs\apk\release\app-release.apk'
@@ -47,7 +47,16 @@ Assert-Ok 'firma'
 $out = New-Item -ItemType Directory -Force 'build\release'
 Copy-Item $apk "$out\piggybank.apk" -Force
 $hash = (Get-FileHash "$out\piggybank.apk" -Algorithm SHA256).Hash.ToLower()
-$info = [ordered]@{ versionCode = [int]$version.code; versionName = $version.name; sha256 = $hash } | ConvertTo-Json -Compress
+# The app only installs a release signed with ML-DSA-65. The tool refuses a seed whose public key the app does not carry.
+$seed = (Join-Path $env:USERPROFILE '.piggybank\ota-mldsa65.seed') -replace '\\', '/'
+$signature = (Join-Path $out 'piggybank.sig') -replace '\\', '/'
+if (Test-Path $signature) { Remove-Item $signature }
+& .\gradlew.bat -q :tools:run "--args=sign '$seed' io.github.danix29.piggybank $($version.code) $($version.name) $hash '$signature'"
+Assert-Ok 'firma ML-DSA-65'
+$info = [ordered]@{
+    versionCode = [int]$version.code; versionName = $version.name; sha256 = $hash
+    sigAlg = 'ML-DSA-65'; sig = [IO.File]::ReadAllText($signature)
+} | ConvertTo-Json -Compress
 [IO.File]::WriteAllText("$out\piggybank.json", $info)
 if ($DryRun) { Write-Output "Preparada $tag sin publicar: $out"; exit 0 }
 

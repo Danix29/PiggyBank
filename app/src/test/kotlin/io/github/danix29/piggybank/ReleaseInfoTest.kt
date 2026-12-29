@@ -1,6 +1,8 @@
 package io.github.danix29.piggybank
 
+import io.github.danix29.piggybank.core.OtaSignature
 import io.github.danix29.piggybank.update.copyLimited
+import java.util.Base64
 import io.github.danix29.piggybank.update.isCheckDue
 import io.github.danix29.piggybank.update.parseRelease
 import io.github.danix29.piggybank.update.readLimited
@@ -19,6 +21,21 @@ class ReleaseInfoTest {
     private val hash = "a".repeat(64)
     private fun json(code: Any = 2, name: String = "1.0.1", sha: String = hash) =
         """{"versionCode": $code, "versionName": "$name", "sha256": "$sha", "future": true}"""
+
+    @Test fun `only a release signed for this app is accepted`() {
+        val seed = ByteArray(32) { it.toByte() }
+        val keys = listOf(OtaSignature.publicKey(seed))
+        val sig = Base64.getEncoder().encodeToString(OtaSignature.sign(seed, OtaSignature.message("app.id", 2, "1.0.1", hash)))
+        val signed = parseRelease(json().dropLast(1) + ""","sigAlg":"ML-DSA-65","sig":"$sig"}""", 1)!!
+        assertTrue(signed.isSignedFor("app.id", keys))
+        assertFalse(signed.isSignedFor("other.app", keys))
+        assertFalse(signed.copy(versionCode = 3).isSignedFor("app.id", keys))
+        assertFalse(signed.copy(sha256 = "b".repeat(64)).isSignedFor("app.id", keys))
+        assertFalse(signed.copy(sigAlg = "none").isSignedFor("app.id", keys))
+        assertFalse(signed.copy(sig = "%%%").isSignedFor("app.id", keys))
+        assertFalse(signed.copy(sig = (if (sig[0] == 'A') "B" else "A") + sig.drop(1)).isSignedFor("app.id", keys))
+        assertFalse("an old release has no signature", parseRelease(json(), 1)!!.isSignedFor("app.id", keys))
+    }
 
     @Test fun `newer version is accepted from our repository only`() {
         val release = parseRelease(json(), currentCode = 1)!!

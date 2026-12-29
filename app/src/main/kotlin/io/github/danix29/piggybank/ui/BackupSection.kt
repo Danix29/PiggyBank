@@ -17,6 +17,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +34,7 @@ import io.github.danix29.piggybank.backup.Backup
 import io.github.danix29.piggybank.backup.Strength
 import io.github.danix29.piggybank.backup.UnreadableBackup
 import io.github.danix29.piggybank.backup.preview
+import io.github.danix29.piggybank.core.RecoveryFile
 import io.github.danix29.piggybank.data.Snapshot
 import io.github.danix29.piggybank.piggy
 import io.github.danix29.piggybank.short
@@ -52,6 +54,8 @@ fun BackupSection(state: UiState) {
     var working by remember { mutableStateOf(false) }
     var target by remember { mutableStateOf<Uri?>(null) }
     var origin by remember { mutableStateOf<Uri?>(null) }
+    var sealed by remember { mutableStateOf<ByteArray?>(null) }
+    var keyFile by remember { mutableStateOf<Uri?>(null) }
     var preview by remember { mutableStateOf<Snapshot?>(null) }
     var folder by remember { mutableStateOf<Uri?>(null) }
     val auto = remember { AutoBackupRunner(app, app.ledger) }
@@ -59,6 +63,7 @@ fun BackupSection(state: UiState) {
     val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { target = it }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { origin = it }
     val tree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { folder = it }
+    val openKey = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { keyFile = it }
 
     /** Not tied to the screen: half a copy or half a restore would be worse than none. */
     fun run(done: String, block: suspend () -> String?) {
@@ -86,12 +91,13 @@ fun BackupSection(state: UiState) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SecondaryButton(if (working) "Trabajando…" else "Guardar copia", enabled = !working) { create.launch("PiggyBank ${LocalDate.now()}.${Backup.EXTENSION}") }
             // Few file managers know the extension, so any file can be chosen and its content decides.
-            SecondaryButton("Restaurar", enabled = !working) { open.launch(arrayOf("*/*")) }
+            SecondaryButton("Restaurar", enabled = !working) { sealed = null; open.launch(arrayOf("*/*")) }
         }
         Toggle(
-            "Copia automática al abrir", if (autoOn) "En la carpeta elegida, cada 7 días como mucho, guardando las 4 últimas. Solo cuando abres la app." else "Elige una carpeta y una contraseña. Solo se hace al abrir la app, nunca en segundo plano.",
+            "Copia automática al abrir", if (autoOn) "En la carpeta elegida, cada 7 días como mucho, guardando las 4 últimas. Solo cuando abres la app." + (if (auto.usesRecoveryKey) " Se abren con tu archivo de recuperación." else " Con la contraseña guardada en el móvil.") else "Elige una carpeta y una contraseña. Solo se hace al abrir la app, nunca en segundo plano.",
             autoOn,
         ) { if (it) tree.launch(null) else { auto.disable(); autoOn = false } }
+        RecoveryKeyActions(auto) { done -> autoOn = auto.enabled; message = done }
     }
     folder?.let { uri ->
         NewPassword(onClose = { folder = null }) { password ->
@@ -122,17 +128,52 @@ fun BackupSection(state: UiState) {
             }
         }
     }
+    // The file itself says whether it wants a password or a recovery file.
     origin?.let { uri ->
-        OpenPassword(onClose = { origin = null }) { password ->
+        LaunchedEffect(uri) {
+            val bytes = withContext(Dispatchers.IO) { runCatching { app.read(uri) }.getOrNull() }
+            when {
+                bytes == null -> { origin = null; message = "No se ha podido abrir el archivo, o pesa más de 20 MB." }
+                Backup.needsRecoveryKey(bytes) -> { origin = null; sealed = bytes; openKey.launch(arrayOf("*/*")) }
+                else -> sealed = bytes
+            }
+        }
+    }
+    val wantsPassword = origin != null
+    sealed?.takeIf { wantsPassword }?.let { bytes ->
+        OpenPassword(onClose = { origin = null; sealed = null }) { password ->
             origin = null
+            sealed = null
             run("") {
                 try {
                     // Decrypted and checked before anything changes; the user then sees what it holds.
-                    val snapshot = Backup.open(app.read(uri), password)
+                    val snapshot = Backup.open(bytes, password)
                     withContext(Dispatchers.Main) { preview = snapshot }
                     ""
                 } finally {
                     password.fill(' ')
+                }
+            }
+        }
+    }
+    keyFile?.let { uri ->
+        val bytes = sealed
+        if (bytes == null) {
+            keyFile = null
+        } else {
+            OpenPassword(onClose = { keyFile = null; sealed = null }, title = "Restaurar copia", label = "Contraseña del archivo de recuperación", secure = true) { password ->
+                keyFile = null
+                sealed = null
+                run("") {
+                    try {
+                        val key = runCatching { RecoveryFile.open(app.readRecovery(uri), password) }.getOrNull()
+                            ?: throw UnreadableBackup("La contraseña no es correcta o no es un archivo de recuperación.")
+                        val snapshot = try { Backup.open(bytes, key) } finally { key.wipe() }
+                        withContext(Dispatchers.Main) { preview = snapshot }
+                        ""
+                    } finally {
+                        password.fill(' ')
+                    }
                 }
             }
         }
@@ -158,7 +199,7 @@ fun BackupSection(state: UiState) {
     }
 }
 
-private fun Context.write(uri: Uri, bytes: ByteArray) =
+internal fun Context.write(uri: Uri, bytes: ByteArray) =
     (contentResolver.openOutputStream(uri, "wt") ?: throw IOException()).use { it.write(bytes) }
 
 private fun Context.read(uri: Uri): ByteArray = try {
@@ -180,14 +221,22 @@ private fun PasswordField(value: String, label: String, error: String? = null, o
 )
 
 @Composable
-private fun NewPassword(onClose: () -> Unit, onReady: (CharArray) -> Unit) {
+internal fun NewPassword(
+    onClose: () -> Unit,
+    title: String = "Contraseña de la copia",
+    note: String = "Guárdala bien: nadie puede recuperarla.",
+    minimum: Int = Backup.MIN_PASSWORD,
+    action: String = "Guardar copia",
+    secure: Boolean = false,
+    onReady: (CharArray) -> Unit,
+) {
     var first by remember { mutableStateOf("") }
     var second by remember { mutableStateOf("") }
-    val short = first.length < Backup.MIN_PASSWORD
-    Sheet(onClose) {
-        Text("Contraseña de la copia", style = MaterialTheme.typography.titleLarge)
-        Muted("Guárdala bien: nadie puede recuperarla.")
-        PasswordField(first, "Contraseña", "Al menos ${Backup.MIN_PASSWORD} caracteres.".takeIf { first.isNotEmpty() && short }) { first = it }
+    val short = first.length < minimum
+    Sheet(onClose, secure) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        Muted(note)
+        PasswordField(first, "Contraseña", "Al menos $minimum caracteres.".takeIf { first.isNotEmpty() && short }) { first = it }
         if (first.isNotEmpty()) {
             val strength = Backup.strength(first.toCharArray())
             Bar(strength.share, if (strength == Strength.STRONG) LocalMoneyColors.current.income else if (strength == Strength.OK) MaterialTheme.colorScheme.primary else LocalMoneyColors.current.warning)
@@ -195,20 +244,27 @@ private fun NewPassword(onClose: () -> Unit, onReady: (CharArray) -> Unit) {
         }
         PasswordField(second, "Repítela", "No coincide.".takeIf { second.isNotEmpty() && second != first }) { second = it }
         Row {
-            Button(enabled = !short && first == second, onClick = { onReady(first.toCharArray()) }) { Text("Guardar copia") }
+            Button(enabled = !short && first == second, onClick = { onReady(first.toCharArray()) }) { Text(action) }
             TextButton(onClick = onClose) { Text("Cancelar") }
         }
     }
 }
 
 @Composable
-private fun OpenPassword(onClose: () -> Unit, onReady: (CharArray) -> Unit) {
+internal fun OpenPassword(
+    onClose: () -> Unit,
+    title: String = "Restaurar copia",
+    label: String = "Contraseña de la copia",
+    action: String = "Abrir copia",
+    secure: Boolean = false,
+    onReady: (CharArray) -> Unit,
+) {
     var password by remember { mutableStateOf("") }
-    Sheet(onClose) {
-        Text("Restaurar copia", style = MaterialTheme.typography.titleLarge)
-        PasswordField(password, "Contraseña de la copia") { password = it }
+    Sheet(onClose, secure) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        PasswordField(password, label) { password = it }
         Row {
-            Button(enabled = password.isNotEmpty(), onClick = { onReady(password.toCharArray()) }) { Text("Abrir copia") }
+            Button(enabled = password.isNotEmpty(), onClick = { onReady(password.toCharArray()) }) { Text(action) }
             TextButton(onClick = onClose) { Text("Cancelar") }
         }
     }

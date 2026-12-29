@@ -118,6 +118,7 @@ Most personal finance apps force you into three bad trade-offs: **handing bank c
 - **Smart rules & encrypted receipts:** custom categories/subcategories, auto-learned merchant rules, splits, tags, and receipt photos encrypted with AES-GCM via `AndroidKeyStore`.
 - **On-device statement importer:** PDF (`pdfbox-android` with 2 MB RAM cache), CSV (UTF-8 / Windows-1252), and lightweight pure-Kotlin `.xlsx` reader with preview, IBAN detection, ISIN share parsing, and batch undo.
 - **Encrypted backups & localization:** PBKDF2-HMAC-SHA256 (210k iterations) + AES-256-GCM `.piggybank` backups with AAD header authentication, automatic local folder rotation (last 4), Spanish UI and English resources (`values-en/strings.xml`).
+- **Post-quantum where there are public keys:** optional hybrid recovery key (X25519 + ML-KEM-768), so the phone keeps no backup password, and ML-DSA-65 signed updates. Design and limits (in Spanish): [`docs/cifrado-en-reposo.md`](docs/cifrado-en-reposo.md).
 
 ---
 

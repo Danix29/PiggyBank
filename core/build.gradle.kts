@@ -4,4 +4,8 @@ plugins {
 
 kotlin { jvmToolchain(17) }
 
-dependencies { testImplementation(libs.junit) }
+dependencies {
+    // Only its lightweight API: no provider is registered, so R8 keeps what is really used.
+    implementation(libs.bouncycastle)
+    testImplementation(libs.junit)
+}

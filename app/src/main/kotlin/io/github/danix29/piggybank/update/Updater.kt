@@ -10,6 +10,7 @@ import android.util.Log
 import androidx.core.content.edit
 import io.github.danix29.piggybank.BuildConfig
 import io.github.danix29.piggybank.TAG
+import io.github.danix29.piggybank.core.OTA_PUBLIC_KEYS
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -101,6 +102,11 @@ class Updater(private val context: Context, private val scope: CoroutineScope, p
         if (release == null) {
             mutable.value = UpdateState.UpToDate
             startPause()
+            return
+        }
+        // Before downloading anything: the signature says which package is allowed to arrive.
+        if (!release.isSignedFor(BuildConfig.APPLICATION_ID, OTA_PUBLIC_KEYS)) {
+            fail("La actualización no está firmada. No se ha descargado.")
             return
         }
         mutable.value = UpdateState.Downloading(release.versionName)
