@@ -1,4 +1,8 @@
-<p align="center">🇪🇸 <b>Español</b> · <a href="README.en.md">🇬🇧 English</a></p>
+<div align="center">
+
+[![Español](https://img.shields.io/badge/Idioma-Espa%C3%B1ol-FF9EB0?style=flat-square&labelColor=0D0D0D)](README.md) [![English](https://img.shields.io/badge/Language-English-161616?style=flat-square)](README.en.md)
+
+</div>
 
 <div align="center">
 
