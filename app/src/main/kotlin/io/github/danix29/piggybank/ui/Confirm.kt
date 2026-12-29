@@ -17,3 +17,6 @@ val LocalUndoable = staticCompositionLocalOf<(String, suspend Ledger.() -> (susp
 val LocalOffer = staticCompositionLocalOf<(String, String, suspend Ledger.() -> Unit) -> Unit> { { _, _, _ -> } }
 
 val LocalConfirm = staticCompositionLocalOf<(String, () -> Unit) -> Unit> { { _, action -> action() } }
+
+/** Like [LocalConfirm], but for secrets: without a screen lock on the phone it refuses instead of going ahead. */
+val LocalSecureConfirm = staticCompositionLocalOf<(String, () -> Unit, () -> Unit) -> Unit> { { _, _, refused -> refused() } }

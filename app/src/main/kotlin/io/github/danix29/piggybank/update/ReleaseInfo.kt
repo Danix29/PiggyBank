@@ -1,5 +1,6 @@
 package io.github.danix29.piggybank.update
 
+import io.github.danix29.piggybank.core.OtaSignature
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
@@ -7,6 +8,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
+import java.util.Base64
 
 const val REPOSITORY = "https://github.com/Danix29/PiggyBank"
 const val RELEASE_INFO_URL = "$REPOSITORY/releases/latest/download/piggybank.json"
@@ -24,7 +26,14 @@ fun newestTag(listing: String): String? = runCatching { Json { ignoreUnknownKeys
     .getOrNull()?.firstOrNull { !it.draft }?.tag?.takeIf { tagPattern.matches(it) }
 
 @Serializable
-data class ReleaseInfo(val versionCode: Int, val versionName: String, val sha256: String) {
+data class ReleaseInfo(val versionCode: Int, val versionName: String, val sha256: String, val sigAlg: String? = null, val sig: String? = null) {
+    /** True when one of [keys] signed this very release of [applicationId]. Releases without a signature are refused. */
+    fun isSignedFor(applicationId: String, keys: List<ByteArray>): Boolean {
+        if (sigAlg != OtaSignature.ALGORITHM || sig == null || !hashPattern.matches(sha256)) return false
+        val signature = runCatching { Base64.getDecoder().decode(sig) }.getOrNull() ?: return false
+        return OtaSignature.verify(keys, OtaSignature.message(applicationId, versionCode, versionName, sha256), signature)
+    }
+
     /** Built here, never read from the file, so the file cannot point anywhere else. */
     val apkUrl: String get() = "$REPOSITORY/releases/download/v$versionName/piggybank.apk"
 }

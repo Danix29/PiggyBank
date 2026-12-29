@@ -1,5 +1,9 @@
 package io.github.danix29.piggybank.backup
 
+import io.github.danix29.piggybank.core.HybridSeal
+import io.github.danix29.piggybank.core.RecoveryFile
+import io.github.danix29.piggybank.core.RecoveryKey
+import io.github.danix29.piggybank.core.WrongRecoveryKey
 import io.github.danix29.piggybank.core.isPrice
 import io.github.danix29.piggybank.core.normalizeTag
 import io.github.danix29.piggybank.data.MAX_NOTE
@@ -15,12 +19,39 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
+/** Writes a new recovery key and reads it back: without that proof the password would be forgotten for nothing. */
+fun createRecoveryFile(password: CharArray, write: (ByteArray) -> Unit, read: () -> ByteArray): ByteArray {
+    val key = HybridSeal.generate()
+    try {
+        write(RecoveryFile.seal(key, password))
+        val publicKey = key.publicKey()
+        val probe = "piggybank".encodeToByteArray()
+        val back = RecoveryFile.open(read(), password)
+        check(HybridSeal.open(HybridSeal.seal(probe, publicKey), back).contentEquals(probe))
+        back.wipe()
+        return publicKey
+    } finally {
+        key.wipe()
+    }
+}
+
+/** The half that may stay on the phone, from a recovery file. */
+fun publicKeyOf(file: ByteArray, password: CharArray): ByteArray {
+    val key = RecoveryFile.open(file, password)
+    try {
+        return key.publicKey()
+    } finally {
+        key.wipe()
+    }
+}
+
 /** [message] is written for the user. */
 class UnreadableBackup(message: String) : Exception(message)
 
 /**
- * File: "PGBK", format (1 byte), salt (16), IV (12) and the data in JSON, encrypted with AES-GCM.
+ * Format 1: "PGBK", format (1 byte), salt (16), IV (12) and the data in JSON, encrypted with AES-GCM under a password.
  * GCM also covers the header, so nothing in the file can be changed without noticing.
+ * Format 2 ([HybridSeal]) is the same JSON for a public key.
  */
 object Backup {
     const val EXTENSION = "piggybank"
@@ -42,15 +73,39 @@ object Backup {
         val iv = ByteArray(IV).also(random::nextBytes)
         val head = mark + FORMAT + salt + iv
         val cipher = Cipher.getInstance(MODE).apply { init(Cipher.ENCRYPT_MODE, key(password, salt), GCMParameterSpec(TAG_BITS, iv)); updateAAD(head) }
-        val sealed = head + cipher.doFinal(json.encodeToString(snapshot).encodeToByteArray())
+        return checkSize(head + cipher.doFinal(json.encodeToString(snapshot).encodeToByteArray()))
+    }
+
+    /** A copy only the private half of [publicKey] opens. */
+    fun seal(snapshot: Snapshot, publicKey: ByteArray): ByteArray =
+        checkSize(HybridSeal.seal(json.encodeToString(snapshot).encodeToByteArray(), publicKey))
+
+    private fun checkSize(sealed: ByteArray): ByteArray {
         if (sealed.size > MAX_BYTES) throw UnreadableBackup("Hay demasiados datos para una sola copia.")
         return sealed
+    }
+
+    /** True when the copy asks for a recovery file instead of a password. */
+    fun needsRecoveryKey(file: ByteArray): Boolean =
+        file.size > mark.size && file.copyOf(mark.size).contentEquals(mark) && file[mark.size] == HybridSeal.FORMAT
+
+    fun open(file: ByteArray, recovery: RecoveryKey): Snapshot {
+        if (file.size > MAX_BYTES) throw UnreadableBackup("El archivo pesa más de 20 MB.")
+        val text = try {
+            HybridSeal.open(file, recovery).decodeToString()
+        } catch (_: WrongRecoveryKey) {
+            throw UnreadableBackup("Esta copia se hizo con otra clave de recuperación.")
+        } catch (_: GeneralSecurityException) {
+            throw UnreadableBackup("El archivo está dañado.")
+        }
+        return read(text)
     }
 
     /** Everything is decrypted and checked here, before touching what the phone has. */
     fun open(file: ByteArray, password: CharArray): Snapshot {
         if (file.size > MAX_BYTES) throw UnreadableBackup("El archivo pesa más de 20 MB.")
         if (file.size <= header || !file.copyOf(mark.size).contentEquals(mark)) throw UnreadableBackup("No es una copia de PiggyBank.")
+        if (needsRecoveryKey(file)) throw UnreadableBackup("Esta copia se abre con el archivo de recuperación.")
         if (file[mark.size] != FORMAT) throw newer()
         val salt = file.copyOfRange(mark.size + 1, mark.size + 1 + SALT)
         val text = try {
@@ -61,6 +116,10 @@ object Backup {
         } catch (_: GeneralSecurityException) {
             throw UnreadableBackup("La contraseña no es correcta o el archivo está dañado.")
         }
+        return read(text)
+    }
+
+    private fun read(text: String): Snapshot {
         val snapshot = runCatching { json.decodeFromString<Snapshot>(text) }.getOrNull() ?: throw newer()
         if (snapshot.version != Snapshot.VERSION) throw newer()
         if (!isSound(snapshot)) throw UnreadableBackup("La copia está incompleta. No se ha cambiado nada.")

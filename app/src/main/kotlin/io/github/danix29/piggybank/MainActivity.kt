@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.danix29.piggybank.alerts.DailyCheckWorker
 import io.github.danix29.piggybank.ui.LocalConfirm
+import io.github.danix29.piggybank.ui.LocalSecureConfirm
 import io.github.danix29.piggybank.ui.LockScreen
 import io.github.danix29.piggybank.ui.PiggyTheme
 import io.github.danix29.piggybank.ui.Root
@@ -83,7 +84,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     val flow = remember { observeUi(piggy.database.dao(), piggy.settings.preferences.map { it.sources }) }
                     val state by flow.collectAsStateWithLifecycle(initialValue = UiState())
-                    CompositionLocalProvider(LocalConfirm provides ::confirm) {
+                    CompositionLocalProvider(LocalConfirm provides ::confirm, LocalSecureConfirm provides ::secureConfirm) {
                         Root(state, preferences, request, onAnswered = { request = null })
                     }
                 }
@@ -132,9 +133,11 @@ class MainActivity : ComponentActivity() {
     private fun lockMillis(): Long = piggy.settings.preferences.value.lockAfterSec.let { if (it == Preferences.NEVER) Long.MAX_VALUE else it * 1_000L }
 
     /** One more fingerprint for what cannot be undone. A cancelled prompt just does nothing. */
-    private fun confirm(title: String, onSuccess: () -> Unit) {
+    private fun confirm(title: String, onSuccess: () -> Unit) = secureConfirm(title, onSuccess, refused = onSuccess)
+
+    private fun secureConfirm(title: String, onSuccess: () -> Unit, refused: () -> Unit) {
         val available = getSystemService(BiometricManager::class.java).canAuthenticate(AUTHENTICATORS)
-        if (available != BiometricManager.BIOMETRIC_SUCCESS) return onSuccess()
+        if (available != BiometricManager.BIOMETRIC_SUCCESS) return refused()
         BiometricPrompt.Builder(this).setTitle(title).setAllowedAuthenticators(AUTHENTICATORS).build().authenticate(
             CancellationSignal(), mainExecutor,
             object : BiometricPrompt.AuthenticationCallback() {

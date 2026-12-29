@@ -4,6 +4,10 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.github.danix29.piggybank.backup.Backup
 import io.github.danix29.piggybank.backup.UnreadableBackup
+import io.github.danix29.piggybank.backup.createRecoveryFile
+import io.github.danix29.piggybank.backup.publicKeyOf
+import io.github.danix29.piggybank.core.HybridSeal
+import io.github.danix29.piggybank.core.RecoveryFile
 import io.github.danix29.piggybank.core.AssetType
 import io.github.danix29.piggybank.core.Category
 import io.github.danix29.piggybank.core.Frequency
@@ -107,10 +111,33 @@ class BackupTest {
         // Salt, IV, data and authentication tag.
         listOf(6, 22, 35, file.size - 1).forEach { i -> assertEquals(wrong, refused(file.copyOf().also { it[i] = (it[i] + 1).toByte() })) }
         assertEquals(wrong, refused(file.copyOf(file.size - 5)))
-        assertTrue("nueva" in refused(file.copyOf().also { it[4] = 2 }))
+        assertTrue("nueva" in refused(file.copyOf().also { it[4] = 3 }))
         listOf(ByteArray(0), "PGBK".toByteArray(), ByteArray(200), "%PDF-1.4 lorem ipsum lorem ipsum lorem ipsum".toByteArray()).forEach { assertEquals("No es una copia de PiggyBank.", refused(it)) }
         assertTrue("20 MB" in refused(ByteArray(Backup.MAX_BYTES.toInt() + 1)))
         assertThrows(IllegalArgumentException::class.java) { Backup.seal(empty, "corta".toCharArray()) }
+    }
+
+    @Test fun `a copy for a public key opens only with its recovery file`() = runBlocking {
+        val ledger = Ledger(old)
+        fill(ledger)
+        val before = ledger.snapshot()
+        var saved = ByteArray(0)
+        val publicKey = createRecoveryFile(password(), write = { saved = it }, read = { saved })
+        assertTrue(publicKey.contentEquals(publicKeyOf(saved, password())))
+        val file = Backup.seal(before, publicKey)
+        assertTrue(Backup.needsRecoveryKey(file))
+        assertFalse(Backup.needsRecoveryKey(Backup.seal(empty, password())))
+        listOf("secreta", "HOSTELERIA", "movements", "b100").forEach { assertFalse(it, it in file.decodeToString()) }
+        assertEquals(before, Backup.open(file, RecoveryFile.open(saved, password())))
+        assertTrue("recuperación" in refused(file))
+        val other = HybridSeal.generate()
+        assertTrue("otra clave" in assertThrows(UnreadableBackup::class.java) { Backup.open(file, other) }.message!!)
+        val damaged = file.copyOf().also { it[file.size - 1] = (it[file.size - 1] + 1).toByte() }
+        assertTrue("dañado" in assertThrows(UnreadableBackup::class.java) { Backup.open(damaged, RecoveryFile.open(saved, password())) }.message!!)
+    }
+
+    @Test fun `a recovery file that cannot be read back is not accepted`() {
+        assertNotNull(runCatching { createRecoveryFile(password(), write = {}, read = { ByteArray(150) }) }.exceptionOrNull())
     }
 
     @Test fun `an incomplete or newer copy is refused before touching anything`() = runBlocking {

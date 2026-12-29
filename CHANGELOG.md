@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.18.0
+
+No database changes: no migration.
+
+- Automatic backups can use a post-quantum hybrid recovery key (X25519 + ML-KEM-768): the phone keeps no password, and the copies open only with a file stored elsewhere. Password copies work as before.
+- Updates installed by the app must carry an ML-DSA-65 signature.
+
 ## 1.17.0
 
 No database changes: no migration.

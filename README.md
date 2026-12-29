@@ -207,6 +207,7 @@ Bancos y wallets soportados en [`Source`](core/src/main/kotlin/io/github/danix29
 - **Bloqueo biométrico / credencial del dispositivo** con `FLAG_SECURE` aplicado antes del primer frame (sin capturas ni vista previa en apps recientes), tiempo de autobloqueo configurable y re-autenticación antes de acciones destructivas.
 - **Modo discreto** (oculta importes con un toque) y **notificaciones privadas** sin cifras en la pantalla bloqueada.
 - **Copia de seguridad cifrada (`.piggybank`):** PBKDF2-HMAC-SHA256 (210.000 iteraciones) + AES-256-GCM con autenticación de cabecera (AAD), sin incluir texto crudo de notificaciones ni el secreto de sincronización.
+- **Clave de recuperación poscuántica (opcional):** con X25519 + ML-KEM-768 el móvil cifra las copias automáticas guardando solo la clave pública. Las actualizaciones van firmadas con ML-DSA-65. Detalle y límites en [`docs/cifrado-en-reposo.md`](docs/cifrado-en-reposo.md).
 - **Copia automática al abrir la app** en una carpeta elegida (rotación de las 4 más recientes), vista previa antes de restaurar y opción de **fusionar** o **sustituir todo**.
 - **Idiomas:** interfaz en español y recursos preparados en inglés (`values-en/strings.xml`).
 

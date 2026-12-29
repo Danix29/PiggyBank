@@ -29,6 +29,8 @@ class SecretBox(context: Context, private val file: String, private val alias: S
         }.getOrNull()
     }
 
+    fun remove(name: String) = store.edit { remove(name) }
+
     fun clear() = store.edit { clear() }
 
     private fun key(): SecretKey {
