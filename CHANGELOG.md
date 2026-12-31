@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.17.2
+
+No database changes: no migration.
+
+- Screenshots are allowed; on Android 14 and later a notice reminds you that they hold sensitive information. With the lock on, the recent apps list still shows no content.
+- Easier to read: each section sits in its own card with a clearer title, days are marked apart in the history, and the month totals stand on their own.
+
 ## 1.17.1
 
 No database changes: no migration.

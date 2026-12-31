@@ -133,7 +133,7 @@ La mayoría de las apps de finanzas personales te obligan a elegir entre tres ma
 - **Ajustes (derecha):**
   - Selector de tema de 3 posiciones: **Claro · Automático · Negro AMOLED**.
   - Interruptor maestro para activar/desactivar el lector y **toggles individuales por banco/wallet**.
-  - Bloqueo con huella/credencial (`FLAG_SECURE`), autobloqueo configurable, modo discreto, notificaciones privadas sin importes y re-autenticación antes de acciones destructivas.
+  - Bloqueo con huella/credencial, autobloqueo configurable, modo discreto, notificaciones privadas sin importes y re-autenticación antes de acciones destructivas.
   - **Copia de seguridad cifrada** (`.piggybank`), copia automática al abrir en una carpeta elegida y **sincronización opcional con Google Sheets / Excel mediante QR**.
 
 </details>
@@ -204,7 +204,7 @@ Bancos y wallets soportados en [`Source`](core/src/main/kotlin/io/github/danix29
 <details>
 <summary><b>🔐 Seguridad, privacidad y copias de seguridad</b></summary>
 
-- **Bloqueo biométrico / credencial del dispositivo** con `FLAG_SECURE` aplicado antes del primer frame (sin capturas ni vista previa en apps recientes), tiempo de autobloqueo configurable y re-autenticación antes de acciones destructivas.
+- **Bloqueo biométrico / credencial del dispositivo** sin vista previa en apps recientes desde el primer frame (las capturas se permiten y, desde Android 14, avisan de que contienen información sensible), tiempo de autobloqueo configurable y re-autenticación antes de acciones destructivas.
 - **Modo discreto** (oculta importes con un toque) y **notificaciones privadas** sin cifras en la pantalla bloqueada.
 - **Copia de seguridad cifrada (`.piggybank`):** PBKDF2-HMAC-SHA256 (210.000 iteraciones) + AES-256-GCM con autenticación de cabecera (AAD), sin incluir texto crudo de notificaciones ni el secreto de sincronización.
 - **Copia automática al abrir la app** en una carpeta elegida (rotación de las 4 más recientes), vista previa antes de restaurar y opción de **fusionar** o **sustituir todo**.

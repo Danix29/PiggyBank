@@ -60,20 +60,29 @@ val LocalSearch = androidx.compose.runtime.compositionLocalOf { "" }
 fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     // The search of the settings hides the sections that do not match; everywhere else the query is empty.
     if (!io.github.danix29.piggybank.core.matchesSearch(LocalSearch.current, title, io.github.danix29.piggybank.core.SettingsIndex.keywordsOf(title))) return
-    Column(Modifier.fillMaxWidth().padding(top = 28.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 32.dp)) {
         Text(
-            title, Modifier.padding(bottom = 10.dp).semantics { heading() },
-            style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            title, Modifier.padding(start = 4.dp, bottom = 10.dp).semantics { heading() },
+            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary,
         )
-        content()
+        Card(content)
     }
 }
+
+/** A block of its own on the background, so where one ends and the next begins is plain to see. */
+@Composable
+fun Card(content: @Composable ColumnScope.() -> Unit) = Column(
+    Modifier.fillMaxWidth().clip(rounded).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, rounded).padding(horizontal = 14.dp, vertical = 14.dp),
+    content = content,
+)
 
 @Composable
 fun Panel(modifier: Modifier = Modifier, highlight: Boolean = false, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val line = if (highlight) LocalMoneyColors.current.warning else MaterialTheme.colorScheme.outlineVariant
     Column(
-        modifier.fillMaxWidth().padding(bottom = 10.dp).clip(rounded).border(1.dp, line, rounded)
+        modifier.fillMaxWidth().padding(bottom = 12.dp).clip(rounded).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .border(1.dp, line, rounded)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp), content = content,
     )

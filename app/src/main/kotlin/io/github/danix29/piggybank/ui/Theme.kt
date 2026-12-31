@@ -10,18 +10,18 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import io.github.danix29.piggybank.ThemeMode
 
-/** AMOLED: every surface is pure black and separation comes from thin outlines, not from greys. */
+/** AMOLED: the background is pure black, and each block sits on a grey of its own so sections are told apart at a glance. */
 private val amoled = darkColorScheme(
     primary = Color(0xFFFF9EB0), onPrimary = Color.Black,
     primaryContainer = Color(0xFF3A1820), onPrimaryContainer = Color(0xFFFFD9DF),
     secondary = Color(0xFFFFD9DF), onSecondary = Color.Black,
     secondaryContainer = Color(0xFF2A1519), onSecondaryContainer = Color(0xFFFFD9DF),
     background = Color.Black, onBackground = Color(0xFFF2F2F2),
-    surface = Color.Black, onSurface = Color(0xFFF2F2F2), onSurfaceVariant = Color(0xFFA3A3A3),
+    surface = Color.Black, onSurface = Color(0xFFF2F2F2), onSurfaceVariant = Color(0xFFBDBDBD),
     surfaceVariant = Color(0xFF141414), surfaceTint = Color.Black,
     surfaceContainerLowest = Color.Black, surfaceContainerLow = Color.Black, surfaceContainer = Color.Black,
-    surfaceContainerHigh = Color(0xFF0C0C0C), surfaceContainerHighest = Color(0xFF1C1C1C),
-    outline = Color(0xFF5A5A5A), outlineVariant = Color(0xFF242424), error = Color(0xFFFFB4AB),
+    surfaceContainerHigh = Color(0xFF161616), surfaceContainerHighest = Color(0xFF242424),
+    outline = Color(0xFF767676), outlineVariant = Color(0xFF3A3A3A), error = Color(0xFFFFB4AB),
 )
 
 private val sunny = lightColorScheme(
@@ -29,11 +29,11 @@ private val sunny = lightColorScheme(
     primaryContainer = Color(0xFFFFD9DF), onPrimaryContainer = Color(0xFF3F0015),
     secondary = Color(0xFF7A2038), onSecondary = Color.White,
     secondaryContainer = Color(0xFFFBE3E7), onSecondaryContainer = Color(0xFF3F0015),
-    background = Color(0xFFFCFAF9), onBackground = Color(0xFF1B1B1B),
-    surface = Color(0xFFFCFAF9), onSurface = Color(0xFF1B1B1B), onSurfaceVariant = Color(0xFF5C5A5A),
-    surfaceVariant = Color(0xFFF0ECEB), surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFFCFAF9),
-    surfaceContainer = Color(0xFFFCFAF9), surfaceContainerHigh = Color.White, surfaceContainerHighest = Color(0xFFEDE8E7),
-    outline = Color(0xFF8A8685), outlineVariant = Color(0xFFE3DDDC), error = Color(0xFFB3261E),
+    background = Color(0xFFF1EDEC), onBackground = Color(0xFF1B1B1B),
+    surface = Color(0xFFF1EDEC), onSurface = Color(0xFF1B1B1B), onSurfaceVariant = Color(0xFF4A4747),
+    surfaceVariant = Color(0xFFF0ECEB), surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF1EDEC),
+    surfaceContainer = Color(0xFFF1EDEC), surfaceContainerHigh = Color.White, surfaceContainerHighest = Color(0xFFEAE4E3),
+    outline = Color(0xFF8A8685), outlineVariant = Color(0xFFD5CDCC), error = Color(0xFFB3261E),
 )
 
 /** Blue and coral stay apart for color-blind readers, unlike green and red. */

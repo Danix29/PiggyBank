@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -119,9 +122,13 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
         days.forEach { (day, movements) ->
             if (day != null) item(key = day.toEpochDay()) {
                 val net = movements.filter { !it.internal && !it.pending && it.currency == "EUR" }.sumOf { it.amountMinor }
-                Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 4.dp)) {
-                    Muted(dayLabel(day, LocalDate.now(state.zone), dayName), Modifier.weight(1f))
-                    if (net != 0L) Muted(formatSigned(net))
+                // A band of its own marks where each day starts.
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 4.dp).clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(dayLabel(day, LocalDate.now(state.zone), dayName), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    if (net != 0L) Text(formatSigned(net), style = MaterialTheme.typography.titleSmall)
                 }
             }
             items(movements, key = { "m${it.id}" }) { movement ->
@@ -134,6 +141,7 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
                     )
                 }
                 if (picked.isNotEmpty()) row() else SwipeableRow(onDelete = { remove("Movimiento borrado") { deleteUndoable(movement.id) } }, onCategory = { onOpen(movement.id) }, content = row)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
         if (found.size > shown.size) item(key = "more") {

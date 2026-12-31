@@ -15,7 +15,7 @@ Nothing, unless you turn something on. This is every case.
 
 - Only the apps enabled in Settings are read. Any other notification is dropped before its content is looked at.
 - Logs hold class names and counters, never an amount, a concept, an account, a note or the text of a notice.
-- The lock hides the app in the recent list and in screenshots. Discreet mode hides every amount on screen.
+- The lock hides the app in the recent list. Screenshots are allowed; on Android 14 and later the app warns that they hold sensitive information (on Android 12, which cannot tell the two apart, the lock blocks them). Discreet mode hides every amount on screen.
 - Alerts can be set to carry no amounts at all.
 - The pairing secret and the backup password are kept encrypted with a key of the Android Keystore.
 

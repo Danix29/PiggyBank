@@ -22,9 +22,9 @@ class MainActivityTest {
         app.settings.change { it.copy(lock = lock) }
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val secure = controller.get().window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
-        assertEquals(lock, secure)
+        assertFalse("screenshots stay possible", secure)
         controller.pause().stop()
-        if (comeBack) controller.restart().start().resume()
+        if (comeBack) controller.restart().resume()
         shadowOf(app.mainLooper).idleFor(seconds, TimeUnit.SECONDS)
         return controller.get()
     }
@@ -35,6 +35,12 @@ class MainActivityTest {
     }
 
     @Test fun `coming back in time keeps it`() = assertFalse(leave(lock = true, seconds = 120, comeBack = true).isFinishing)
+
+    @Test @Config(sdk = [31]) fun `android 12 can only hide the recent apps preview by blocking captures`() {
+        app.settings.change { it.copy(lock = true) }
+        val flags = Robolectric.buildActivity(MainActivity::class.java).setup().get().window.attributes.flags
+        assertTrue(flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+    }
 
     @Test fun `without lock nothing is lost`() = assertFalse(leave(lock = false, seconds = 600).isFinishing)
 }

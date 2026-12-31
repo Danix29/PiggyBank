@@ -1,5 +1,7 @@
 package io.github.danix29.piggybank.ui
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -63,6 +65,14 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 @Composable
+private fun RowScope.Total(label: String, minor: Long, color: Color) = Column(Modifier.weight(1f)) {
+    Card {
+        Muted(label)
+        Text(formatMoney(minor), style = MaterialTheme.typography.titleLarge, color = color, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
 fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> Unit, onInvest: () -> Unit, onSettings: () -> Unit = {}) {
     var back by rememberSaveable { mutableIntStateOf(0) }
     val month = YearMonth.now().minusMonths(back.toLong())
@@ -80,31 +90,37 @@ fun HomeScreen(state: UiState, act: Act, onOpen: (Long) -> Unit, onPlan: () -> U
                 Glyph(if (Discreet.on) R.drawable.ic_eye_off else R.drawable.ic_eye, if (Discreet.on) "Mostrar importes" else "Ocultar importes")
             }
         }
-        Muted("Ingresos ${formatMoney(summary.income)}  ·  Gastos ${formatMoney(summary.expense)}")
-        if (previous.expense > 0) {
-            val change = summary.expense - previous.expense
-            val percent = percentChange(previous.expense, summary.expense)?.let { " (${if (it > 0) "+" else ""}$it %)" }.orEmpty()
-            Muted("${formatMoney(kotlin.math.abs(change))} ${if (change > 0) "más" else "menos"} de gasto que el mes anterior$percent")
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
+            Total("Entradas", summary.income, LocalMoneyColors.current.income)
+            Total("Salidas", summary.expense, LocalMoneyColors.current.expense)
         }
-        savedPercent(summary.income, summary.expense)?.let { Muted(if (it >= 0) "Has ahorrado el $it % de tus ingresos" else "Has gastado un ${-it} % más de lo que has ingresado") }
+        // Notes about the month, apart from the totals and with room between them.
+        Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (previous.expense > 0) {
+                val change = summary.expense - previous.expense
+                val percent = percentChange(previous.expense, summary.expense)?.let { " (${if (it > 0) "+" else ""}$it %)" }.orEmpty()
+                Muted("${formatMoney(kotlin.math.abs(change))} ${if (change > 0) "más" else "menos"} de gasto que el mes anterior$percent")
+            }
+            savedPercent(summary.income, summary.expense)?.let { Muted(if (it >= 0) "Has ahorrado el $it % de tus ingresos" else "Has gastado un ${-it} % más de lo que has ingresado") }
 
-        if (back == 0) {
-            val budget = state.budgetSettings.totalMinor ?: state.budgets.values.sum().takeIf { it > 0 }
-            val now = LocalDate.now(state.zone)
-            dailyAllowance(budget ?: 0, summary.expense, now)?.let {
-                Muted(if (it >= 0) "Te quedan ${formatMoney(it)} al día este mes" else "Has pasado el presupuesto del mes")
+            if (back == 0) {
+                val budget = state.budgetSettings.totalMinor ?: state.budgets.values.sum().takeIf { it > 0 }
+                val now = LocalDate.now(state.zone)
+                dailyAllowance(budget ?: 0, summary.expense, now)?.let {
+                    Muted(if (it >= 0) "Te quedan ${formatMoney(it)} al día este mes" else "Has pasado el presupuesto del mes")
+                }
+                val projected = projectMonthExpense(summary.expense, now.dayOfMonth, now.lengthOfMonth(), 0)
+                when (paceAgainst(budget ?: 0, projected)) {
+                    Pace.OVER -> Muted("A este ritmo acabarás el mes en ${formatMoney(projected)}, por encima del presupuesto")
+                    Pace.CLOSE -> Muted("A este ritmo acabarás el mes en ${formatMoney(projected)}, justo al límite")
+                    else -> Unit
+                }
+                remember(state.lines, now) { dailyTotals(state.lines, YearMonth.from(now))[now] }?.takeIf { it.expense > 0 }?.let { Muted("Hoy has gastado ${formatMoney(it.expense)}") }
+                val streak = remember(state.lines, now) { noSpendStreak(state.lines, now) }
+                if (streak >= 2) Muted("Llevas ${plural(streak, "día", "días")} sin gastar")
+                val payday = remember(state.lines) { usualPayday(state.lines) }
+                payday?.let { daysToPayday(it, now) }?.takeIf { it in 1..10 }?.let { Muted("Cobras habitualmente en ${plural(it, "día", "días")}") }
             }
-            val projected = projectMonthExpense(summary.expense, now.dayOfMonth, now.lengthOfMonth(), 0)
-            when (paceAgainst(budget ?: 0, projected)) {
-                Pace.OVER -> Muted("A este ritmo acabarás el mes en ${formatMoney(projected)}, por encima del presupuesto")
-                Pace.CLOSE -> Muted("A este ritmo acabarás el mes en ${formatMoney(projected)}, justo al límite")
-                else -> Unit
-            }
-            remember(state.lines, now) { dailyTotals(state.lines, YearMonth.from(now))[now] }?.takeIf { it.expense > 0 }?.let { Muted("Hoy has gastado ${formatMoney(it.expense)}") }
-            val streak = remember(state.lines, now) { noSpendStreak(state.lines, now) }
-            if (streak >= 2) Muted("Llevas ${plural(streak, "día", "días")} sin gastar")
-            val payday = remember(state.lines) { usualPayday(state.lines) }
-            payday?.let { daysToPayday(it, now) }?.takeIf { it in 1..10 }?.let { Muted("Cobras habitualmente en ${plural(it, "día", "días")}") }
         }
         ImportCard()
         OnboardingCard(state, act, onSettings)

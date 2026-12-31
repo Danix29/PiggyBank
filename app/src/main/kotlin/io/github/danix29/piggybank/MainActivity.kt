@@ -5,6 +5,9 @@ import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import android.hardware.biometrics.BiometricPrompt
+import android.widget.Toast
+import android.app.Activity.ScreenCaptureCallback
+import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Handler
@@ -42,6 +45,9 @@ private const val ANSWERED = "answered"
 private const val AUTHENTICATORS = BIOMETRIC_STRONG or DEVICE_CREDENTIAL
 
 class MainActivity : ComponentActivity() {
+    private val captureWarning by lazy {
+        ScreenCaptureCallback { Toast.makeText(this, "Has capturado información sensible: cuidado con quién la compartes.", Toast.LENGTH_LONG).show() }
+    }
     private var unlocked by mutableStateOf(false)
     private var request by mutableStateOf<Request?>(null)
     private var leftAt = 0L
@@ -56,7 +62,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState?.getBoolean(ANSWERED) != true) request = Request.of(intent)
         piggy.scope.launch { DailyCheckWorker.schedule(applicationContext) }
         // Before the first frame, so the list of recent apps never gets a picture of the content.
-        if (piggy.settings.preferences.value.lock) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        hideFromRecents(piggy.settings.preferences.value.lock)
         setContent {
             val preferences by piggy.settings.preferences.collectAsStateWithLifecycle()
             val dark = preferences.theme.isDark()
@@ -64,10 +70,7 @@ class MainActivity : ComponentActivity() {
                 val style = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)
                 enableEdgeToEdge(style, style)
             }
-            LaunchedEffect(preferences.lock) {
-                val secure = WindowManager.LayoutParams.FLAG_SECURE
-                if (preferences.lock) window.addFlags(secure) else window.clearFlags(secure)
-            }
+            LaunchedEffect(preferences.lock) { hideFromRecents(preferences.lock) }
             val locked = preferences.lock && !unlocked
             val update by piggy.updater.state.collectAsStateWithLifecycle()
             LaunchedEffect(update, locked, openedAt) {
@@ -91,6 +94,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * With the lock on, the list of recent apps shows no content. Screenshots stay possible; only Android 12,
+     * which cannot tell the two apart, blocks both.
+     */
+    private fun hideFromRecents(hide: Boolean) {
+        if (Build.VERSION.SDK_INT >= 33) return setRecentsScreenshotEnabled(!hide)
+        val secure = WindowManager.LayoutParams.FLAG_SECURE
+        if (hide) window.addFlags(secure) else window.clearFlags(secure)
+    }
+
     /** The app was already open. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -105,6 +118,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (Build.VERSION.SDK_INT >= 34) registerScreenCaptureCallback(mainExecutor, captureWarning)
         handler.removeCallbacks(release)
         openedAt = SystemClock.elapsedRealtime()
         // Here and not in onCreate: an app kept in memory is reopened without being created again.
@@ -115,6 +129,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (Build.VERSION.SDK_INT >= 34) unregisterScreenCaptureCallback(captureWarning)
         if (isChangingConfigurations) return
         leftAt = SystemClock.elapsedRealtime()
         prompt?.cancel()

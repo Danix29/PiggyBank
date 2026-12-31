@@ -106,7 +106,7 @@ Most personal finance apps force you into three bad trade-offs: **handing bank c
 <br />
 
 - **Plan (left):** recurring bills &amp; income (weekly to annual), amber alerts for low balance before upcoming charges or subscription price hikes, savings goals, emergency fund runway, debts, shared expenses, travel mode, and monthly budgets with optional rollover.
-- **Settings (right):** 3-way theme picker (**Light · Auto · AMOLED Black**), master listener toggle plus **per-bank/wallet toggles**, biometric lock (`FLAG_SECURE`), auto-lock timer, discreet mode, amount-free lockscreen notifications, **encrypted `.piggybank` backups**, and **optional QR-paired Google Sheets / Excel sync**.
+- **Settings (right):** 3-way theme picker (**Light · Auto · AMOLED Black**), master listener toggle plus **per-bank/wallet toggles**, biometric lock, auto-lock timer, discreet mode, amount-free lockscreen notifications, **encrypted `.piggybank` backups**, and **optional QR-paired Google Sheets / Excel sync**.
 
 </details>
 
@@ -199,7 +199,7 @@ python -m pytest desktop
 | Transactions | Local Room DB | Only if you enable your own Sheet |
 | Investment quotes | Local cache | Symbol / ISIN only (never shares or €) |
 
-`allowBackup="false"`, `usesCleartextTraffic="false"`, and `FLAG_SECURE` applied before the first rendered frame.
+`allowBackup="false"`, `usesCleartextTraffic="false"`, and, with the lock on, no content in the recent apps list from the first frame. Screenshots are allowed and, on Android 14+, followed by a sensitive-information notice.
 
 <details>
 <summary><b>📚 Governance & technical documentation</b></summary>
