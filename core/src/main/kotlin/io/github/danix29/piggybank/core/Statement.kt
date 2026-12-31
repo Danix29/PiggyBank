@@ -10,6 +10,8 @@ data class StatementRow(
     val isin: String? = null,
     /** Exact units bought or sold, always positive. */
     val units: Double? = null,
+    /** When the payment was made, if the bank also says so: [date] is then the day it was charged, often days later. */
+    val valueDate: LocalDate? = null,
 )
 
 /** Movements of one account in euros, oldest first. */
@@ -90,6 +92,7 @@ object StatementParser {
             }
             val costs = abs(minorOf(cell(columns.fee)) ?: 0) + abs(minorOf(cell(columns.tax)) ?: 0)
             row(date, cell(columns.concept), cell(columns.detail), amount - costs, minorOf(cell(columns.balance)), cell(columns.isin), cell(columns.shares))
+                .copy(valueDate = dateOf(cell(columns.otherDate))?.takeIf { it != date })
         }
         val profile = when {
             columns.tax != null && columns.shares != null -> "trade-republic"

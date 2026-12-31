@@ -106,7 +106,7 @@ fun Root(state: UiState, preferences: Preferences, request: Request? = null, onA
     LaunchedEffect(import.undoable) {
         val result = import.undoable ?: return@LaunchedEffect
         import.consumeUndo()
-        val text = if (result.known == 0) "Añadidos ${result.added} movimientos." else "Añadidos ${result.added} movimientos. ${result.known} ya los tenías."
+        val text = if (result.known == 0) "Añadidos ${result.added} movimientos." else "Añadidos ${result.added} movimientos. ${result.known} ya los tenías." + copiesNote(result.doubts)
         offer(text + if (result.unitsUpdated > 0) " Participaciones de ${result.unitsUpdated} fondos puestas." else "", "Deshacer") { undoImport(result.batch!!, result.before) }
     }
     val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600

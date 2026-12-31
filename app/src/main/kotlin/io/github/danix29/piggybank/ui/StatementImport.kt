@@ -49,6 +49,8 @@ private const val RECENT_DAYS = 7L
 /** Only a recent statement says what there is in the account now. */
 fun isRecent(statement: Statement, today: LocalDate): Boolean = statement.lastBalance != null && statement.rows.last().date >= today.minusDays(RECENT_DAYS)
 
+fun copiesNote(doubts: Int): String = if (doubts == 0) "" else " Hay $doubts que parecen repetidos: confírmalos en Movimientos."
+
 /** Statements wait in a queue and are answered one at a time, whether chosen in the settings or shared by the app of the bank. */
 @Stable
 class StatementImport(private val app: PiggyApp, private val scope: CoroutineScope) {
@@ -112,7 +114,7 @@ class StatementImport(private val app: PiggyApp, private val scope: CoroutineSco
                 when {
                     result == null -> message = "No se ha podido importar. No se ha cambiado nada."
                     result.batch != null -> undoable = result
-                    else -> message = "No había nada nuevo: ${result.known} movimientos ya los tenías."
+                    else -> message = "No había nada nuevo: ${result.known} movimientos ya los tenías." + copiesNote(result.doubts)
                 }
             }
         }
@@ -180,6 +182,7 @@ fun StatementSheet(statement: Statement, state: UiState, waiting: Int = 1, onClo
         if (statement.rows.size > PREVIEW_ROWS) Muted("Y ${statement.rows.size - PREVIEW_ROWS} más, que se importan todos.")
         Text("¿En qué cuenta?", fontWeight = FontWeight.Medium)
         Choices(groupAccounts(state.shownAccounts, state.balances).flatMap { it.accounts }, state.accounts.find { it.id == account }, { it.label }, icon = { BankDot(bankOf(it.id)) }) { account = it.id }
+        if (last != null && !whole) Muted("Con filas quitadas no se copia el saldo del extracto: solo se suman las nuevas posteriores al tuyo.")
         if (last != null && whole) {
             Toggle("Actualizar el saldo", "A ${formatMoney(last)}, el último del extracto.", updateBalance) { updateBalance = it }
         }

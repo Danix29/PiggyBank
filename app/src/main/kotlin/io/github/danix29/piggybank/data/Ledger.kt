@@ -45,6 +45,7 @@ import io.github.danix29.piggybank.core.ruleKey
 import io.github.danix29.piggybank.core.tripTag
 import io.github.danix29.piggybank.core.unitsFromHistory
 import io.github.danix29.piggybank.receipts.ReceiptStore
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -84,7 +85,11 @@ const val MAX_CATEGORY_NAME = 24
 const val MAX_PLAN_NAME = 40
 
 /** [batch] names what was added, [before] is the account as it was if its balance changed, and [unitsUpdated] counts the funds whose units were set. */
-data class StatementResult(val added: Int, val known: Int, val batch: String? = null, val before: AccountEntity? = null, val unitsUpdated: Int = 0)
+data class StatementResult(
+    val added: Int, val known: Int, val batch: String? = null, val before: AccountEntity? = null, val unitsUpdated: Int = 0,
+    /** Possible copies left for the user to confirm. */
+    val doubts: Int = 0,
+)
 
 /** Single writer of the ledger. Every public operation is one transaction. */
 class Ledger(
@@ -363,7 +368,11 @@ class Ledger(
         dao.moveNotices(id, target.id)
         dao.reviewsOf(id).forEach { put(it.copy(reviewOf = target.id)) }
         remove(doubt)
-        if (target.note.isEmpty() && doubt.note.isNotEmpty()) put(target.copy(note = doubt.note))
+        var kept: MovementEntity = target
+        if (target.note.isEmpty() && doubt.note.isNotEmpty()) kept = kept.copy(note = doubt.note)
+        // A captured payment counted for the balance and the row of a statement does not: the one kept goes on counting, on the day it was made.
+        if (target.imported && !doubt.imported) kept = kept.copy(imported = false, at = doubt.at)
+        if (kept != target) put(kept)
         derive(target.id)
         settle(target.id)
     }
@@ -739,16 +748,33 @@ class Ledger(
         val batch = UUID.randomUUID().toString()
         val present = dao.movementsOfAccount(accountId).filter { it.currency == EUR && it.reviewOf == null }
             .groupByTo(HashMap(), { it.amountMinor }) { it to it.date(zone) }
-        fun take(row: StatementRow, days: Long): MovementEntity? {
-            val equal = present[row.amountMinor] ?: return null
-            // The bank may date a captured payment days later, but a date read from a statement does not change.
-            val match = equal.filter { (movement, day) -> abs(ChronoUnit.DAYS.between(day, row.date)) <= if (movement.imported) 0 else days }
-                .minByOrNull { (_, day) -> abs(ChronoUnit.DAYS.between(day, row.date)) } ?: return null
-            equal.remove(match)
-            return match.first
+        val matched = HashMap<Int, MovementEntity>()
+        fun pair(test: (MovementEntity, LocalDate, StatementRow) -> Long?) {
+            statement.rows.forEachIndexed { i, row ->
+                if (i in matched) return@forEachIndexed
+                val equal = present[row.amountMinor] ?: return@forEachIndexed
+                val best = equal.mapNotNull { pair -> test(pair.first, pair.second, row)?.let { it to pair } }.minByOrNull { it.first }?.second
+                    ?: return@forEachIndexed
+                equal.remove(best)
+                matched[i] = best.first
+            }
         }
-        // Exact dates first, so a payment of the day before does not take the place of another.
-        val unmatched = statement.rows.filter { take(it, 0) == null }.filter { take(it, 3) == null }
+        fun apart(day: LocalDate, other: LocalDate) = abs(ChronoUnit.DAYS.between(day, other))
+        // A date read from a statement does not change. After it, exact dates first, so a payment of the day before does not take the place of another.
+        pair { movement, day, row -> 0L.takeIf { movement.imported && day == row.date } }
+        pair { movement, day, row -> 0L.takeIf { !movement.imported && day == (row.valueDate ?: row.date) } }
+        pair { movement, day, row -> 0L.takeIf { !movement.imported && day == row.date } }
+        // The bank may charge a captured payment days later.
+        pair { movement, day, row ->
+            minOf(apart(day, row.date), apart(day, row.valueDate ?: row.date)).takeIf { !movement.imported && it <= 3 }
+        }
+        val unmatched = statement.rows.filterIndexed { i, _ -> i !in matched }
+        val doubts = offerCopies(statement, matched, present)
+        matched.forEach { (i, movement) ->
+            if (movement.concept.isBlank() && statement.rows[i].concept.isNotBlank()) {
+                dao.movement(movement.id)?.let { put(it.copy(concept = statement.rows[i].concept)) }
+            }
+        }
         val categorizer = categorizer()
         val findAsset = assetFinder()
         val new = unmatched.map { row ->
@@ -768,14 +794,43 @@ class Ledger(
             val later = present.values.flatten().filter { (movement, day) -> !movement.imported && !movement.pending && day >= statement.rows.last().date }
             before = account
             dao.putAccount(account.copy(openingMinor = last + later.sumOf { (movement, _) -> movement.amountMinor }, openingAt = now()))
+        } else if (account?.openingMinor != null) {
+            // Statement rows never count by themselves, so those charged after the starting balance are added to it.
+            val since = Instant.ofEpochMilli(account.openingAt).atZone(zone).toLocalDate()
+            val newer = unmatched.filter { it.date > since }.sumOf { it.amountMinor }
+            if (newer != 0L) {
+                before = account
+                dao.putAccount(account.copy(openingMinor = account.openingMinor + newer))
+            }
         }
         // The next statement of this account is then recognised by its number.
         dao.accounts().find { it.id == accountId }?.let { current ->
             if (statement.accountTail != null && current.ibanTail != statement.accountTail) dao.putAccount(current.copy(ibanTail = statement.accountTail))
         }
         val updated = if (applyUnits && unmatched.isNotEmpty()) applyPositions(statement.copy(rows = unmatched).positions) else 0
-        StatementResult(added = unmatched.size, known = statement.rows.size - unmatched.size, batch = batch.takeIf { unmatched.isNotEmpty() }, before = before, unitsUpdated = updated)
+        StatementResult(added = unmatched.size, known = statement.rows.size - unmatched.size, batch = batch.takeIf { unmatched.isNotEmpty() }, before = before, unitsUpdated = updated, doubts = doubts)
     }.also { onChange() }
+
+    /**
+     * A payment left twice: the row already came in from an earlier statement under the day it was charged, and the copy
+     * captured when it was made is still there. Nothing is removed; the user says whether they are the same.
+     */
+    private suspend fun offerCopies(statement: Statement, matched: Map<Int, MovementEntity>, present: Map<Long, List<Pair<MovementEntity, LocalDate>>>): Int {
+        val left = present.values.flatten().filter { (movement, _) -> !movement.imported && !movement.pending && movement.transferId == null }.toMutableList()
+        var doubts = 0
+        matched.forEach { (i, known) ->
+            val row = statement.rows[i]
+            val paid = row.valueDate ?: return@forEach
+            if (!known.imported || paid >= row.date) return@forEach
+            val copy = left.firstOrNull { (movement, day) -> movement.amountMinor == row.amountMinor && day >= paid.minusDays(2) && day < row.date } ?: return@forEach
+            left.remove(copy)
+            val doubt = dao.movement(copy.first.id) ?: return@forEach
+            put(doubt.copy(reviewOf = known.id, reviewReason = Reason.LATE))
+            settle(doubt.id)
+            doubts++
+        }
+        return doubts
+    }
 
     /** Units bought or sold, exact, for the funds the statement names by ISIN. Only rows that were not there yet get here. */
     private suspend fun applyPositions(positions: Map<String, Double>): Int {

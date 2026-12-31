@@ -42,6 +42,10 @@ object NoticeParser {
     private val place = Regex("""\sen\s+(.+?)$END""", RegexOption.IGNORE_CASE)
     private val party = Regex("""^\s*(?:de|a|desde|para)\s+(.+?)$END""", RegexOption.IGNORE_CASE)
     private val debit = Regex("""recibo de\s+(.+?)$END""", RegexOption.IGNORE_CASE)
+    /** "en tu cuenta 0000-**-0000" says where the money landed, not who it came from, and is not kept. */
+    private val ownAccount = Regex("""^(?:tu|su|la) cuenta\b""", RegexOption.IGNORE_CASE)
+    private val intoOwnAccount = Regex("""\s+en (?:tu|su|la) cuenta\b.*$""", RegexOption.IGNORE_CASE)
+    private val transferReason = Regex("""concepto(?: de)?:?\s*["“«']?(.+?)["”»']?\.?$""", RegexOption.IGNORE_CASE)
 
     fun parse(notice: Notice): ParseResult {
         val text = notice.text.trim()
@@ -118,8 +122,11 @@ object NoticeParser {
         val title = notice.title.trim().takeUnless { it.isEmpty() || genericTitle.containsMatchIn(it.folded()) }
         if (notice.source.isWallet && title != null) return title
         val after = text.substring(amount.last + 1)
-        val found = place.find(text) ?: debit.find(text) ?: party.find(after)
-        val named = found?.groupValues?.get(1)?.trim()?.trimEnd('.') ?: title.orEmpty()
+        val places = place.findAll(text).toList()
+        val own = places.any { ownAccount.containsMatchIn(it.groupValues[1]) }
+        val found = places.firstOrNull { !ownAccount.containsMatchIn(it.groupValues[1]) } ?: debit.find(text) ?: party.find(after)
+        val named = found?.groupValues?.get(1)?.replace(intoOwnAccount, "")?.trim()?.trimEnd('.')?.takeUnless { ownAccount.containsMatchIn(it) }
+            ?: if (own) transferReason.find(text)?.groupValues?.get(1)?.trim() ?: "Transferencia" else title.orEmpty()
         // "Traspaso a tu Save de 50 €" names no shop, but the word is what tells two legs of a move apart from a purchase.
         return if (named.isEmpty() && "traspaso" in folded) "Traspaso" else named
     }

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.17.1
+
+No database changes: no migration.
+
+- Importing a statement no longer duplicates card payments the bank charges days later: the value date is used too.
+- Copies left by earlier imports are offered for review when the statement is imported again.
+- Rows added without copying the statement balance now move the balance when they are newer than it.
+- A transfer notice no longer takes your own account number as its concept, and a payment with no concept takes the one of the statement.
+
 ## 1.17.0
 
 No database changes: no migration.

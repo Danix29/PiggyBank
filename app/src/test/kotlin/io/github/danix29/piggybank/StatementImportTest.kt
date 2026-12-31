@@ -129,6 +129,64 @@ class StatementImportTest {
         assertEquals(listOf(day.minusDays(1), day), dao.movements().map { it.date(zone) }.sorted())
     }
 
+    /** A card payment: bought on [day], charged by the bank [late] days afterwards. */
+    private fun charged(minor: Long, late: Long, concept: String = "TIENDA SL MADRID") =
+        StatementRow(day.plusDays(late), concept, Kind.CARD, minor, valueDate = day)
+
+    @Test fun `a payment charged days later is known by its value date`() = runBlocking {
+        capture("35,99", at(day, 10))
+        val result = ledger.importStatement("santander", statement(charged(-3_599, 6)), updateBalance = false)
+        assertEquals(0, result.added)
+        assertEquals(1, result.known)
+        assertEquals(0, result.doubts)
+        assertEquals(1, dao.movements().size)
+    }
+
+    @Test fun `a copy left by an older import is offered for review and merging keeps one`() = runBlocking {
+        capture("35,99", at(day, 10))
+        // What the previous version did: without the value date the charge looked like another payment.
+        ledger.importStatement("santander", statement(StatementRow(day.plusDays(6), "TIENDA SL MADRID", Kind.CARD, -3_599)), updateBalance = false)
+        assertEquals(2, dao.movements().size)
+        val again = statement(charged(-3_599, 6))
+        assertEquals(1, ledger.importStatement("santander", again, updateBalance = false).doubts)
+        val doubt = dao.movements().single { it.reviewOf != null }
+        ledger.resolveReview(doubt.id, same = true)
+        val only = dao.movements().single()
+        assertEquals(day, only.date(zone))
+        assertEquals(false, only.imported)
+        val third = ledger.importStatement("santander", again, updateBalance = false)
+        assertEquals(0, third.added)
+        assertEquals(0, third.doubts)
+    }
+
+    @Test fun `equal payments charged the same day are never taken for copies`() = runBlocking {
+        capture("1,00", at(day, 10))
+        ledger.importStatement("santander", statement(row(-100)), updateBalance = false)
+        capture("1,00", at(day, 18))
+        assertEquals(0, ledger.importStatement("santander", statement(row(-100)), updateBalance = false).doubts)
+    }
+
+    @Test fun `without taking the balance of the statement newer rows still move it`() = runBlocking {
+        ledger.editAccount("santander", "Santander", 10_000, day.minusDays(2))
+        val result = ledger.importStatement("santander", statement(row(-700, day.minusDays(3)), row(-500, day.minusDays(1)), row(2_000)), updateBalance = false)
+        assertEquals(11_500L, dao.currentBalances()["santander"])
+        ledger.undoImport(result.batch!!, result.before)
+        assertEquals(10_000L, dao.currentBalances()["santander"])
+    }
+
+    @Test fun `the statement names a payment the notice could not`() = runBlocking {
+        ledger.addManual(-5_000, "", Category.OTHER, "santander", at(day, 10))
+        ledger.importStatement("santander", statement(row(-5_000)), updateBalance = false)
+        assertEquals("TIENDA", dao.movements().single().concept)
+    }
+
+    @Test fun `a csv keeps both of its dates`() {
+        val csv = "Fecha de Operación,Fecha valor,Concepto,Cantidad\n19/12/2026,13/12/2026,TIENDA,-1.00\n"
+        val read = StatementReader.read(context, csv.toByteArray()).rows.single()
+        assertEquals(LocalDate.of(2026, 12, 19), read.date)
+        assertEquals(LocalDate.of(2026, 12, 13), read.valueDate)
+    }
+
     @Test fun `balance is the one of the statement plus what came later`() = runBlocking {
         capture("1,00", at(day, 10))
         capture("3,00", at(day, 18))
