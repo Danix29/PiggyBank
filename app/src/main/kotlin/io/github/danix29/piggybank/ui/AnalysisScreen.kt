@@ -57,7 +57,6 @@ import kotlin.math.abs
 private const val PROJECT_FROM = 3
 private const val TOP_CATEGORIES = 5
 private val monthName = DateTimeFormatter.ofPattern("MMMM yyyy", SPANISH)
-private val dayTitle = DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", SPANISH)
 
 fun YearMonth.title(): String = format(monthName).replaceFirstChar { it.uppercase() }
 
@@ -79,19 +78,20 @@ fun MonthHeader(back: Int, onChange: (Int) -> Unit) {
 fun AnalysisScreen(state: UiState, onOpen: (Long) -> Unit) {
     var back by rememberSaveable { mutableIntStateOf(0) }
     val month = YearMonth.now().minusMonths(back.toLong())
-    var accounts by rememberSaveable { mutableStateOf(emptySet<String>()) }
+    // What is switched off is what is kept: a new account then starts switched on.
+    var hidden by rememberSaveable { mutableStateOf(emptySet<String>()) }
+    val accounts = remember(hidden, state.shownAccounts) {
+        if (hidden.isEmpty()) emptySet() else state.shownAccounts.map { it.id }.toSet().minus(hidden).ifEmpty { setOf(NO_ACCOUNT) }
+    }
     val lines = remember(state.lines, accounts) { if (accounts.isEmpty()) state.lines else state.lines.filter { it.accountId in accounts } }
 
     var detail by remember { mutableStateOf<Detail?>(null) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
         MonthHeader(back) { back = it }
-        if (state.shownAccounts.size > 1) {
-            Muted("Cuentas", Modifier.padding(top = 8.dp))
-            Choices(state.shownAccounts, null, { (if (it.id in accounts) "✓ " else "") + it.label }) { accounts = if (it.id in accounts) accounts - it.id else accounts + it.id }
-        }
+        if (state.shownAccounts.size > 1) AccountStrip(state.shownAccounts, hidden) { hidden = it }
         val totals = remember(lines, month) { dailyTotals(lines, month) }
-        MonthCalendar(month, totals, state, onOpen)
+        Card { MonthCalendar(month, totals, state, onOpen) }
 
         Section("Ingresos y gastos") {
             var count by rememberSaveable { mutableIntStateOf(6) }
@@ -164,77 +164,5 @@ private fun YearSection(year: Int, lines: List<LedgerLine>) = Section("Resumen d
     top.forEach { (category, total) ->
         Line("${category.icon}  ${category.label}", value = formatMoney(total))
         Bar(total.toFloat() / top.first().value, LocalMoneyColors.current.expense)
-    }
-}
-
-/** Each day shows its net. The sign tells income from expense, so color is never the only clue. */
-@Composable
-private fun MonthCalendar(month: YearMonth, totals: Map<LocalDate, DayTotal>, state: UiState, onOpen: (Long) -> Unit) {
-    var chosen by rememberSaveable(month) { mutableStateOf<LocalDate?>(null) }
-    val largest = totals.values.maxOfOrNull { abs(it.net) }?.coerceAtLeast(1) ?: 1
-    val days = List(month.atDay(1).dayOfWeek.value - 1) { null } + (1..month.lengthOfMonth()).map { month.atDay(it) }
-
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)) {
-        listOf("L", "M", "X", "J", "V", "S", "D").forEach {
-            Text(it, Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-    days.chunked(7).forEach { week ->
-        Row(Modifier.fillMaxWidth().padding(bottom = 3.dp), Arrangement.spacedBy(3.dp)) {
-            week.forEach { day ->
-                if (day == null) Box(Modifier.weight(1f))
-                else DayCell(day, totals[day], largest, day == chosen, Modifier.weight(1f)) { chosen = if (chosen == day) null else day }
-            }
-            repeat(7 - week.size) { Box(Modifier.weight(1f)) }
-        }
-    }
-    val day = chosen
-    if (day == null) {
-        Muted("Toca un día para ver sus movimientos.", Modifier.padding(top = 6.dp))
-        return
-    }
-    val total = totals[day]
-    Panel(Modifier.padding(top = 8.dp)) {
-        Text(day.format(dayTitle).replaceFirstChar { it.uppercase() }, fontWeight = FontWeight.Medium)
-        if (total != null) {
-            Muted("Ingresos ${formatMoney(total.income)} · Gastos ${formatMoney(total.expense)} · Neto ${formatSigned(total.net)}")
-        }
-        val movements = state.movementsOn(day)
-        if (movements.isEmpty()) Muted("Sin movimientos.")
-        movements.forEach { MovementRow(it, state, onClick = { onOpen(it.id) }) }
-    }
-}
-
-@Composable
-private fun DayCell(day: LocalDate, total: DayTotal?, largest: Long, chosen: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val colors = LocalMoneyColors.current
-    val shape = RoundedCornerShape(8.dp)
-    val net = total?.net ?: 0
-    // Three steps are enough to spot the heavy days and keep the text readable on top.
-    val strength = when {
-        net == 0L -> 0f
-        abs(net) * 3 > largest * 2 -> 0.42f
-        abs(net) * 3 > largest -> 0.28f
-        else -> 0.15f
-    }
-    val fill = if (strength == 0f) Color.Transparent else (if (net > 0) colors.income else colors.expense).copy(alpha = strength)
-    val line = when {
-        chosen -> MaterialTheme.colorScheme.onSurface
-        day == LocalDate.now() -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.outlineVariant
-    }
-    Column(
-        modifier.height(50.dp).clip(shape).background(fill).border(1.dp, line, shape).clickable(onClick = onClick)
-            .clearAndSetSemantics {
-                contentDescription = day.format(dayTitle) + if (total == null) ", sin movimientos" else ", neto ${formatSigned(net)}"
-                selected = chosen
-                onClick { onClick(); true }
-            }.padding(vertical = 5.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text("${day.dayOfMonth}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (total != null) {
-            Text((if (net > 0) "+" else "") + compactEuros(net), maxLines = 1, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium)
-        }
     }
 }

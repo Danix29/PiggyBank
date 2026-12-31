@@ -1,5 +1,7 @@
 package io.github.danix29.piggybank.ui
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +31,8 @@ fun ReportSection(state: UiState, month: YearMonth, lines: List<LedgerLine>) {
     }
     Section("Exportar") {
         Muted("Informe del mes en PDF o los movimientos en CSV. Se generan en tu móvil y los guardas donde quieras.")
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // A row would squeeze the last button to a sliver as tall as the screen.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SecondaryButton("Informe PDF") { pdf.launch("PiggyBank ${month}.pdf") }
             SecondaryButton("CSV del mes") { export("PiggyBank $month", state.movementsIn(month)) }
             SecondaryButton("CSV del año") { export("PiggyBank ${month.year}", state.movements.filter { state.dayOf(it).year == month.year }) }

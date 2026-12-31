@@ -174,6 +174,9 @@ fun MovementRow(movement: MovementEntity, state: UiState, showDate: Boolean = fa
             val details = listOfNotNull(
                 state.accountLabel(movement.accountId),
                 dateText,
+                // Each side of a refund says who the other one is, so the pair is seen from both.
+                state.movement(movement.refundOf)?.takeIf { movement.amountMinor > 0 }?.let { "Devuelve ${state.displayName(it.concept).ifEmpty { "un gasto" }}" },
+                state.refunded[movement.id]?.takeIf { movement.amountMinor < 0 }?.let { "Devuelto ${formatMoney(it)}" },
                 if (movement.transferId != null) "Traspaso" else state.categoryName(movement),
                 if (movement.provisional) "Retención" else if (movement.pending) "Por revisar" else null,
                 if (movement.excluded) "Fuera de estadísticas" else null,

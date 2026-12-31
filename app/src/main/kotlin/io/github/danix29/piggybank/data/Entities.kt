@@ -90,7 +90,8 @@ data class MovementEntity(
 ) {
     val pending: Boolean get() = reviewOf != null || needsCheck || currency != EUR || provisional
     val internal: Boolean get() = transferId != null || category.internal || excluded
-    val refund: Boolean get() = kind == Kind.CARD && amountMinor > 0
+    /** Money given back for a purchase: by the shop to the card, or by whoever was linked to it. */
+    val refund: Boolean get() = amountMinor > 0 && (kind == Kind.CARD || refundOf != null)
 
     /** Money that went into the investment; negative when it came back. */
     val contributedMinor: Long get() = if (pending) 0 else -amountMinor

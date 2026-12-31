@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -83,7 +81,11 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
     val found = remember(state, filter) { state.filtered(filter, LocalDate.now(state.zone)) }
     // Only the first page is grouped and drawn. The next one is added when the end of the list comes into view.
     val shown = remember(found, limit) { found.take(limit) }
-    val days = remember(shown, filter.sort) { if (filter.sort == Sort.DATE) shown.groupBy { state.dayOf(it) }.toList() else listOf(null to shown) }
+    // By date every day starts closed, so all of them can be listed at once: a closed day draws only its header.
+    val days = remember(found, shown, filter.sort) { if (filter.sort == Sort.DATE) found.groupBy { state.dayOf(it) }.toList() else listOf(null to shown) }
+    var opened by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+    // What was searched for has to be in sight.
+    val searching = filter.query.isNotBlank()
     // What was selected and no longer exists, for instance after a delete, is forgotten.
     val picked = remember(selected, state) { selected.filter { state.movement(it) != null } }
     val pickedSet = remember(picked) { picked.toHashSet() }
@@ -119,19 +121,16 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
                 if (filter.isActive) TextButton(onClick = { filter = Filter() }) { Text("Quitar filtros") }
             }
         }
-        days.forEach { (day, movements) ->
+        days.forEachIndexed { position, (day, movements) ->
+            val open = day == null || searching || day.toEpochDay() in opened
             if (day != null) item(key = day.toEpochDay()) {
                 val net = movements.filter { !it.internal && !it.pending && it.currency == "EUR" }.sumOf { it.amountMinor }
-                // A band of its own marks where each day starts.
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 4.dp).clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Text(dayLabel(day, LocalDate.now(state.zone), dayName), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                    if (net != 0L) Text(formatSigned(net), style = MaterialTheme.typography.titleSmall)
+                DayHeader(position, dayLabel(day, LocalDate.now(state.zone), dayName), movements.size, net, open) {
+                    val key = day.toEpochDay()
+                    opened = if (key in opened) opened - key else opened + key
                 }
             }
-            items(movements, key = { "m${it.id}" }) { movement ->
+            if (open) items(movements, key = { "m${it.id}" }) { movement ->
                 val on = movement.id in pickedSet
                 val row = @Composable {
                     MovementRow(
@@ -144,7 +143,7 @@ fun MovementsScreen(state: UiState, act: Act, onOpen: (Long) -> Unit) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
-        if (found.size > shown.size) item(key = "more") {
+        if (filter.sort != Sort.DATE && found.size > shown.size) item(key = "more") {
             LaunchedEffect(limit) { limit += PAGE }
             Muted("Cargando más…", Modifier.padding(top = 16.dp))
         }

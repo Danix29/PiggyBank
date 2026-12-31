@@ -104,6 +104,7 @@ class Phase8ScreenTest {
         show()
         compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Inicio") > 0 }
         compose.onNodeWithText("Historial").performClick()
+        compose.openFirstDay()
         compose.waitUntil(5_000) { compose.onAllNodesWithTextCount("Uno Ejemplo") > 0 }
         compose.onNodeWithText("Uno Ejemplo").performTouchInput { longClick() }
         compose.waitUntil(5_000) { compose.onAllNodesContaining("1 elegido") > 0 }

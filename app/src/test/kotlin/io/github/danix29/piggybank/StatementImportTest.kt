@@ -189,6 +189,15 @@ class StatementImportTest {
         assertEquals(listOf("Transferencia", "Tu cuenta premium", "nómina"), dao.movements().map { it.concept }.sorted())
     }
 
+    @Test fun `a shop refund in a statement is paired with its purchase until the user says otherwise`() = runBlocking {
+        ledger.importStatement("santander", statement(row(-3_000, day.minusDays(5), concept = "ZARA MADRID"), row(1_200, concept = "ZARA MADRID")), updateBalance = false)
+        val (refund, purchase) = dao.movements().sortedByDescending { it.amountMinor }
+        assertEquals(purchase.id, refund.refundOf)
+        ledger.setRefundOf(refund.id, null)
+        ledger.pairRefunds()
+        assertEquals(null, dao.movement(refund.id)!!.refundOf)
+    }
+
     @Test fun `a csv keeps both of its dates`() {
         val csv = "Fecha de Operación,Fecha valor,Concepto,Cantidad\n19/12/2026,13/12/2026,TIENDA,-1.00\n"
         val read = StatementReader.read(context, csv.toByteArray()).rows.single()

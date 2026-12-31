@@ -61,6 +61,7 @@ class Phase4ScreenTest {
             app.ledger.addManual(3_000, "Bizum de Marta", Category.OTHER, "b100", System.currentTimeMillis() - 60_000)
         }
         compose.onNodeWithText("Historial").performClick()
+        compose.openFirstDay()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Bizum de Marta").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Bizum de Marta").performClick()
         compose.onNodeWithText("Sí, salda lo de Marta").performScrollTo().performClick()

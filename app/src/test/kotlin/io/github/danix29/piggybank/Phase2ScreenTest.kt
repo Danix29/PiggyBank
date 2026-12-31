@@ -47,6 +47,7 @@ class Phase2ScreenTest {
             PiggyTheme(true) { Surface { Root(state, Preferences(lock = false)) } }
         }
         compose.onNodeWithText("Historial").performClick()
+        compose.openFirstDay()
         compose.waitUntil(5_000) { runCatching { compose.onNodeWithText("Compra grande").assertExists() }.isSuccess }
     }
 

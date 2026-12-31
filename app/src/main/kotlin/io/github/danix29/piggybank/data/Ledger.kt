@@ -206,6 +206,19 @@ class Ledger(
     }
 
     /** The purchase that a refund gives money back for, if there is one. */
+    /** Pairs shop refunds still on their own, like the ones read from a statement, with the purchase they give back. */
+    suspend fun pairRefunds() {
+        val loose = dao.looseCardRefunds()
+        if (loose.isEmpty()) return
+        change {
+            loose.sortedBy { it.at }.forEach { refund ->
+                val parsed = Parsed(Source.B100, Money(refund.amountMinor, refund.currency), refund.concept, refund.kind, refund.at, refund.accountId)
+                val purchase = refundedPurchase(parsed) ?: return@forEach
+                put(refund.copy(refundOf = purchase.id, category = purchase.category))
+            }
+        }
+    }
+
     private suspend fun refundedPurchase(parsed: Parsed): MovementEntity? {
         if (parsed.amount.minor <= 0) return null
         val given = dao.refundedTotals().associate { it.id to it.total }
@@ -579,7 +592,9 @@ class Ledger(
     suspend fun setRefundOf(id: Long, purchase: Long?) = change {
         val movement = dao.movement(id) ?: return@change
         val target = purchase?.let { dao.movement(it) }
-        put(movement.copy(refundOf = target?.id, category = target?.category ?: movement.category, categoryByUser = movement.categoryByUser || target != null))
+        val unlinked = if (movement.kind == Kind.BIZUM) Category.BIZUM else movement.category
+        // Pinned either way: what the user says about a refund is never paired again on its own.
+        put(movement.copy(refundOf = target?.id, category = target?.category ?: unlinked, categoryByUser = true))
         settle(id)
     }
 
@@ -822,7 +837,7 @@ class Ledger(
         }
         val updated = if (applyUnits && unmatched.isNotEmpty()) applyPositions(statement.copy(rows = unmatched).positions) else 0
         StatementResult(added = unmatched.size, known = statement.rows.size - unmatched.size, batch = batch.takeIf { unmatched.isNotEmpty() }, before = before, unitsUpdated = updated, doubts = doubts)
-    }.also { onChange() }
+    }.also { pairRefunds(); onChange() }
 
     /**
      * A payment left twice: the row already came in from an earlier statement under the day it was charged, and the copy

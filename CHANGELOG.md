@@ -4,6 +4,11 @@
 
 No database changes: no migration.
 
+- A Bizum can be linked to the expense it pays part of, from either side: only your share counts as spent, and it no longer counts as income. The balance does not change.
+- Shop refunds are paired with their purchase on their own, also the ones read from a statement, and each side says who the other is.
+- The history lists days closed, each with its own tone and fading into the color of its net.
+- Analysis picks accounts from one sliding line, with all and none; the month calendar is redrawn.
+- The export buttons no longer stretch into a tall empty box.
 - Movements saved before 1.17.1 with your own account number as their concept are renamed when the app opens.
 
 ## 1.17.2

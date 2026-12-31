@@ -37,6 +37,7 @@ class UndoScreenTest {
             PiggyTheme(true) { Surface { Root(state, Preferences(lock = false)) } }
         }
         compose.onNodeWithText("Historial").performClick()
+        compose.openFirstDay()
         compose.waitUntil(5_000) { runCatching { compose.onNodeWithText("Prueba deshacer").assertExists() }.isSuccess }
         compose.onNodeWithText("Prueba deshacer").performClick()
         // The sheet has grown, so the button may be below the visible part.

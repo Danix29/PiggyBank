@@ -114,10 +114,22 @@ data class UiState(
     val lines: List<LedgerLine> by lazy(LazyThreadSafetyMode.NONE) {
         movements.flatMap { m ->
             val parts = splits[m.id]
-            val line = LedgerLine(m.amountMinor, m.category, m.accountId, dayOf(m), m.internal, m.pending, m.refund)
+            val paid = settledPurchase(m)
+            val line = LedgerLine(
+                m.amountMinor, m.category, paid?.accountId ?: m.accountId, dayOf(paid ?: m), m.internal, m.pending,
+                // Without its expense, a payment from a friend is money in like any other.
+                paid != null || m.refund && m.kind == Kind.CARD,
+            )
             // A split payment counts in each of its categories.
             if (parts == null) listOf(line) else parts.map { line.copy(amountMinor = it.amountMinor, category = it.category) }
         }
+    }
+    /** The expense [m] gives money back for, from a friend or from the shop: it counts there, on that day and account. */
+    fun settledPurchase(m: MovementEntity): MovementEntity? = if (m.amountMinor <= 0) null else movement(m.refundOf)
+
+    /** What was given back for each expense. */
+    val refunded: Map<Long, Long> by lazy(LazyThreadSafetyMode.NONE) {
+        movements.filter { it.refundOf != null && it.amountMinor > 0 }.groupBy { it.refundOf!! }.mapValues { (_, all) -> all.sumOf { it.amountMinor } }
     }
     private val summaries = HashMap<YearMonth, MonthSummary>()
     /** The same month is asked by several blocks of a screen: it is summed once per state. */
@@ -187,14 +199,14 @@ data class UiState(
     }
 
     /** Same movements that [summary] counts on each side: a refund belongs to the expenses. */
-    fun flow(month: YearMonth, income: Boolean): List<MovementEntity> = movementsIn(month).filter {
-        !it.pending && !it.internal && income == (it.amountMinor > 0 && !it.refund)
+    fun flow(month: YearMonth, income: Boolean): List<MovementEntity> = movements.filter {
+        YearMonth.from(dayOf(settledPurchase(it) ?: it)) == month && !it.pending && !it.internal && income == (it.amountMinor > 0 && !it.refund)
     }
 
     /** Where the money went or came from, largest first. */
     fun origins(month: YearMonth, income: Boolean, accounts: Set<String> = emptySet()): List<Origin> =
-        flow(month, income).filter { accounts.isEmpty() || it.accountId in accounts }.groupBy { merchantKeyOf(it) }.map { (key, all) ->
-            Origin(if (key.isEmpty()) "Sin nombre" else all.first().concept, all.sumOf { if (income) it.amountMinor else -it.amountMinor }, all)
+        flow(month, income).filter { accounts.isEmpty() || it.accountId in accounts }.groupBy { merchantKeyOf(settledPurchase(it) ?: it) }.map { (key, all) ->
+            Origin(if (key.isEmpty()) "Sin nombre" else all.first().let { settledPurchase(it) ?: it }.concept, all.sumOf { if (income) it.amountMinor else -it.amountMinor }, all)
         }.sortedByDescending { it.total }
 }
 

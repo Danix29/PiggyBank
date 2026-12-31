@@ -1,5 +1,7 @@
 package io.github.danix29.piggybank.ui
 
+import io.github.danix29.piggybank.core.reimbursementCandidates
+import io.github.danix29.piggybank.core.Purchase
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -68,6 +70,7 @@ fun MovementExtras(movement: MovementEntity, state: UiState, act: Act, onSplit: 
             TextButton(onClick = { act { setRefundOf(movement.id, null) } }) { Text("No es una devolución") }
         }
     }
+    Reimbursements(movement, state, act)
     if (movement.provisional) {
         Panel(highlight = true) {
             Text("Retención", fontWeight = FontWeight.Medium)
@@ -263,3 +266,59 @@ fun LinkTransferSheet(movement: MovementEntity, state: UiState, act: Act, onClos
         }
     }
 }
+
+/** Links what friends send back to the expense it pays, so only the own part counts as spent. */
+@Composable
+private fun Reimbursements(movement: MovementEntity, state: UiState, act: Act) {
+    var choosing by rememberSaveable(movement.id) { mutableStateOf(false) }
+    if (movement.pending || movement.internal && !movement.excluded || movement.currency != EUR) return
+    if (movement.amountMinor > 0) {
+        if (movement.refundOf != null) return
+        TextButton(onClick = { choosing = true }) { Text("Es una devolución o la parte de un gasto") }
+        if (!choosing) return
+        val candidates = remember(state, movement.id) {
+            val past = state.movements.filter { it.amountMinor < 0 && !it.pending && !it.internal && it.currency == EUR }
+                .map { Purchase(it.id, it.concept, it.amountMinor, it.accountId, it.at, state.refunded[it.id] ?: 0) }
+            reimbursementCandidates(movement.amountMinor, movement.at, movement.concept, past).take(30).mapNotNull { state.movement(it.id) }
+        }
+        Sheet({ choosing = false }) {
+            Text("¿De qué gasto?", style = MaterialTheme.typography.titleLarge)
+            if (candidates.isEmpty()) Muted("No hay ningún gasto cercano por ese importe o más.")
+            candidates.forEach { expense -> MovementRow(expense, state, showDate = true) { act { setRefundOf(movement.id, expense.id) }; choosing = false } }
+        }
+        return
+    }
+    val given = state.refunded[movement.id] ?: 0
+    val left = -movement.amountMinor - given
+    if (given > 0) Panel {
+        Text("Tu parte: ${formatMoney(left)}", fontWeight = FontWeight.Medium)
+        Muted("De ${formatMoney(-movement.amountMinor)} te han devuelto ${formatMoney(given)}.")
+        state.movements.filter { it.refundOf == movement.id }.forEach { back ->
+            Line(back.concept.ifEmpty { "Sin concepto" }, "Toca para quitarlo", formatMoney(back.amountMinor), onClick = { act { setRefundOf(back.id, null) } })
+        }
+    }
+    if (left <= 0) return
+    TextButton(onClick = { choosing = true }) { Text("Me han devuelto parte o todo") }
+    if (!choosing) return
+    val incoming = remember(state, movement.id, left) {
+        state.movements.filter {
+            it.amountMinor in 1..left && it.refundOf == null && !it.pending && !it.internal &&
+                it.category != Category.SALARY && it.currency == EUR && it.at - movement.at in -7 * DAY..45 * DAY
+        }.sortedBy { abs(it.at - movement.at) }.take(40)
+    }
+    var picked by rememberSaveable(movement.id) { mutableStateOf(emptyList<Long>()) }
+    val total = incoming.filter { it.id in picked }.sumOf { it.amountMinor }
+    Sheet({ choosing = false }) {
+        Text("¿Quién te ha devuelto?", style = MaterialTheme.typography.titleLarge)
+        if (incoming.isEmpty()) Muted("No hay ingresos cercanos que quepan en este gasto.")
+        incoming.forEach { back ->
+            MovementRow(back, state, showDate = true, selected = back.id in picked) { picked = if (back.id in picked) picked - back.id else picked + back.id }
+        }
+        if (total > left) Muted("Lo marcado supera el gasto: quita alguno.")
+        Button(enabled = total in 1..left, onClick = { val ids = picked; act { ids.forEach { setRefundOf(it, movement.id) } }; picked = emptyList(); choosing = false }) {
+            Text(if (total > 0) "Descontar ${formatMoney(total)}" else "Descontar")
+        }
+    }
+}
+
+private const val DAY = 86_400_000L
