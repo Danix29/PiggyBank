@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.17.3
+
+No database changes: no migration.
+
+- Movements saved before 1.17.1 with your own account number as their concept are renamed when the app opens.
+
 ## 1.17.2
 
 No database changes: no migration.

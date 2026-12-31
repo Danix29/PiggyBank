@@ -350,6 +350,19 @@ class Ledger(
         dao.movement(id)?.let { put(transform(it)); settle(id) }
     }
 
+    /** Renames movements an earlier version named after the account that received them. Cheap, and finds nothing once done. */
+    suspend fun repairConcepts() {
+        val wrong = dao.movementsNamingAnAccount().mapNotNull { movement -> NoticeParser.repairedConcept(movement.concept)?.let { movement to it } }
+        if (wrong.isEmpty()) return
+        change {
+            wrong.forEach { (movement, concept) ->
+                put(movement.copy(concept = concept))
+                // Merged movements take their name from their parts again, so those change too.
+                dao.parts(movement.id).forEach { part -> NoticeParser.repairedConcept(part.concept)?.let { dao.updatePart(part.copy(concept = it)) } }
+            }
+        }
+    }
+
     suspend fun resolveReview(id: Long, same: Boolean) = change {
         val doubt = dao.movement(id) ?: return@change
         val target = doubt.reviewOf?.let { dao.movement(it) }

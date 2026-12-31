@@ -65,6 +65,7 @@ interface PiggyDao {
     suspend fun matchable(from: Long, to: Long): List<MovementEntity>
     @Query("SELECT * FROM movement WHERE reviewOf = :id") suspend fun reviewsOf(id: Long): List<MovementEntity>
     @Query("SELECT * FROM movement") suspend fun movements(): List<MovementEntity>
+    @Query("SELECT * FROM movement WHERE concept LIKE '% cuenta %*%'") suspend fun movementsNamingAnAccount(): List<MovementEntity>
     @Query("SELECT * FROM movement WHERE amountMinor < 0 AND at BETWEEN :from AND :to AND reviewOf IS NULL AND provisional = 0 AND currency = 'EUR'")
     suspend fun purchasesBetween(from: Long, to: Long): List<MovementEntity>
     @Query("SELECT refundOf AS id, SUM(amountMinor) AS total FROM movement WHERE refundOf IS NOT NULL GROUP BY refundOf")

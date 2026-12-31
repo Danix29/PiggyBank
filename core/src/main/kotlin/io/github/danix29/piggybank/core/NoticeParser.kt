@@ -45,7 +45,12 @@ object NoticeParser {
     /** "en tu cuenta 0000-**-0000" says where the money landed, not who it came from, and is not kept. */
     private val ownAccount = Regex("""^(?:tu|su|la) cuenta\b""", RegexOption.IGNORE_CASE)
     private val intoOwnAccount = Regex("""\s+en (?:tu|su|la) cuenta\b.*$""", RegexOption.IGNORE_CASE)
+    private val maskedAccount = Regex("""^(?:tu|su|la) cuenta [\d*-]*\*""", RegexOption.IGNORE_CASE)
     private val transferReason = Regex("""concepto(?: de)?:?\s*["“«']?(.+?)["”»']?\.?$""", RegexOption.IGNORE_CASE)
+
+    /** For concepts stored before the own account stopped being taken as one; null if [concept] is fine. */
+    fun repairedConcept(concept: String): String? =
+        if (!maskedAccount.containsMatchIn(concept)) null else transferReason.find(concept)?.groupValues?.get(1)?.trim() ?: "Transferencia"
 
     fun parse(notice: Notice): ParseResult {
         val text = notice.text.trim()

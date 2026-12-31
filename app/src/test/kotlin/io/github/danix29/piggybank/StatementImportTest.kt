@@ -180,6 +180,15 @@ class StatementImportTest {
         assertEquals("TIENDA", dao.movements().single().concept)
     }
 
+    @Test fun `concepts already stored with the own account are repaired`() = runBlocking {
+        ledger.addManual(10_000, "tu cuenta 0000-0000-**-******0000 en concepto de \"nómina\"", Category.SALARY, "santander", at(day, 10))
+        ledger.addManual(5_000, "tu cuenta 0000-**-0000", Category.TRANSFER, "santander", at(day, 11))
+        ledger.addManual(-100, "Tu cuenta premium", Category.OTHER, "santander", at(day, 12))
+        ledger.repairConcepts()
+        ledger.repairConcepts()
+        assertEquals(listOf("Transferencia", "Tu cuenta premium", "nómina"), dao.movements().map { it.concept }.sorted())
+    }
+
     @Test fun `a csv keeps both of its dates`() {
         val csv = "Fecha de Operación,Fecha valor,Concepto,Cantidad\n19/12/2026,13/12/2026,TIENDA,-1.00\n"
         val read = StatementReader.read(context, csv.toByteArray()).rows.single()

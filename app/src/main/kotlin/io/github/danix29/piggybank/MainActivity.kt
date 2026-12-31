@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState?.getBoolean(ANSWERED) != true) request = Request.of(intent)
         piggy.scope.launch { DailyCheckWorker.schedule(applicationContext) }
+        piggy.scope.launch { piggy.ledger.repairConcepts() }
         // Before the first frame, so the list of recent apps never gets a picture of the content.
         hideFromRecents(piggy.settings.preferences.value.lock)
         setContent {
